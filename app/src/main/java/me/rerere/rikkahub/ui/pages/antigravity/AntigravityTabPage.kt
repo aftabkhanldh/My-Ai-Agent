@@ -217,10 +217,11 @@ fun AntigravityPersistentTabHost(
                     .weight(1f),
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        val wv = this
                         setBackgroundColor(android.graphics.Color.parseColor("#090C11"))
                         CookieManager.getInstance().apply {
                             setAcceptCookie(true)
-                            setAcceptThirdPartyCookies(this@apply, true)
+                            setAcceptThirdPartyCookies(wv, true)
                         }
                         settings.apply {
                             javaScriptEnabled = true
