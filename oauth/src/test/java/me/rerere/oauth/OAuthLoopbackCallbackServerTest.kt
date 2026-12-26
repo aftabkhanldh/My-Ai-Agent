@@ -44,9 +44,19 @@ class OAuthLoopbackCallbackServerTest {
         }
     }
 
-    private fun execute(url: String) = httpClient.newCall(
-        Request.Builder()
-            .url(url)
+    private fun execute(url: String): okhttp3.Response {
+        val request = Request.Builder()
+            .url(url.replaceFirst("http://localhost:", "http://127.0.0.1:"))
             .build()
-    ).execute()
+        var lastError: java.net.ConnectException? = null
+        repeat(20) {
+            try {
+                return httpClient.newCall(request).execute()
+            } catch (e: java.net.ConnectException) {
+                lastError = e
+                Thread.sleep(50)
+            }
+        }
+        throw lastError ?: IllegalStateException("Failed to connect to loopback test server")
+    }
 }
