@@ -122,13 +122,11 @@ object ExaSearchService : SearchService<SearchServiceOptions.ExaOptions> {
                     json.decodeFromString<ExaData>(bodyRaw)
                 }.onFailure {
                     it.printStackTrace()
-                    println(bodyRaw)
                     error("Failed to decode response: $bodyRaw")
                 }.getOrThrow()
 
                 return@withContext Result.success(mapSearchResult(response))
             } else {
-                println(response.body.string())
                 error("response failed #${response.code}")
             }
         }
@@ -156,13 +154,11 @@ object ExaSearchService : SearchService<SearchServiceOptions.ExaOptions> {
                     json.decodeFromString<ExaData>(bodyRaw)
                 }.onFailure {
                     it.printStackTrace()
-                    println(bodyRaw)
                     error("Failed to decode response: $bodyRaw")
                 }.getOrThrow()
 
                 return@withContext Result.success(mapScrapedResult(data))
             } else {
-                println(response.body.string())
                 error("response failed #${response.code}")
             }
         }

@@ -26,7 +26,8 @@ import me.rerere.rikkahub.data.datastore.Settings
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-private const val API_URL = "https://updates.rikka-ai.com/"
+private const val GITHUB_RELEASES_API_URL =
+    "https://api.github.com/repos/aftabkhanldh/My-Ai-Agent/releases/latest"
 
 class UpdateChecker(
     private val client: OkHttpClient,
@@ -40,9 +41,6 @@ class UpdateChecker(
         initialValue = UiState.Loading,
     )
 
-    /**
-     * 要展示给用户的更新状态：Play 版、设置还没加载完、用户暂时关闭了更新提醒时都不检查，保持 Loading。
-     */
     fun visibleUpdateState(settings: Flow<Settings>): Flow<UiState<UpdateInfo>> = settings
         .map { settings ->
             !BuildConfig.IS_PLAY_STORE &&
@@ -61,21 +59,38 @@ class UpdateChecker(
                 data = try {
                     val response = client.newCall(
                         Request.Builder()
-                            .url(API_URL)
+                            .url(GITHUB_RELEASES_API_URL)
                             .get()
+                            .addHeader("Accept", "application/vnd.github+json")
                             .addHeader(
                                 "User-Agent",
-                                "RikkaHub ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
+                                "AICoder-Android/${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
                             )
                             .build()
                     ).await()
-                    if (response.isSuccessful) {
-                        json.decodeFromString<UpdateInfo>(response.body.string())
-                    } else {
-                        throw Exception("Failed to fetch update info")
+                    response.use {
+                        if (!it.isSuccessful) {
+                            throw Exception("No release available (HTTP ${it.code})")
+                        }
+                        val release = json.decodeFromString<GitHubLatestRelease>(it.body.string())
+                        val downloads = release.assets
+                            .filter { asset -> asset.name.endsWith(".apk", ignoreCase = true) }
+                            .map { asset ->
+                                UpdateDownload(
+                                    name = asset.name,
+                                    url = asset.browserDownloadUrl,
+                                    size = formatBytes(asset.size),
+                                )
+                            }
+                        UpdateInfo(
+                            version = release.tagName.removePrefix("v"),
+                            publishedAt = release.publishedAt.orEmpty(),
+                            changelog = release.body.orEmpty(),
+                            downloads = downloads,
+                        )
                     }
                 } catch (e: Exception) {
-                    throw Exception("Failed to fetch update info", e)
+                    throw Exception("Failed to check GitHub Releases", e)
                 }
             )
         )
@@ -83,29 +98,46 @@ class UpdateChecker(
         emit(UiState.Error(it))
     }.flowOn(Dispatchers.IO)
 
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return "%.1f KB".format(kb)
+        val mb = kb / 1024.0
+        return "%.1f MB".format(mb)
+    }
+
     fun downloadUpdate(context: Context, download: UpdateDownload) {
         runCatching {
             val request = DownloadManager.Request(download.url.toUri()).apply {
-                // 设置下载时通知栏的标题和描述
                 setTitle(download.name)
-                setDescription("正在下载更新包...")
-                // 下载完成后通知栏可见
+                setDescription("Downloading update...")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                // 设置文件保存路径
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, download.name)
-                // 允许下载的文件类型
                 setMimeType("application/vnd.android.package-archive")
             }
-            // 获取系统的DownloadManager
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             dm.enqueue(request)
-            // 你可以保存返回的downloadId到本地，以便后续查询下载进度或状态
         }.onFailure {
             Toast.makeText(context, "Failed to update", Toast.LENGTH_SHORT).show()
-            context.openUrl(download.url) // 跳转到下载页面
+            context.openUrl(download.url)
         }
     }
 }
+
+@Serializable
+private data class GitHubLatestRelease(
+    @kotlinx.serialization.SerialName("tag_name") val tagName: String,
+    @kotlinx.serialization.SerialName("published_at") val publishedAt: String? = null,
+    val body: String? = null,
+    val assets: List<GitHubReleaseAsset> = emptyList(),
+)
+
+@Serializable
+private data class GitHubReleaseAsset(
+    val name: String,
+    @kotlinx.serialization.SerialName("browser_download_url") val browserDownloadUrl: String,
+    val size: Long = 0L,
+)
 
 @Serializable
 data class UpdateDownload(

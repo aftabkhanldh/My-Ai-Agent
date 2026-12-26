@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import me.rerere.common.android.LogEntry
 import me.rerere.common.android.Logging
+import me.rerere.common.security.SensitiveDataRedactor
 import okhttp3.Interceptor
 import okhttp3.Response
 import okio.Buffer
@@ -15,11 +16,12 @@ class RequestLoggingInterceptor : Interceptor {
         val request = chain.request()
         val startTime = System.currentTimeMillis()
 
-        val requestHeaders = request.headers.toMap()
+        val redactedUrl = SensitiveDataRedactor.redactUrl(request.url.toString())
+        val requestHeaders = SensitiveDataRedactor.redactHeaders(request.headers)
         val requestBody = request.body?.let { body ->
             val buffer = Buffer()
             body.writeTo(buffer)
-            buffer.readUtf8()
+            SensitiveDataRedactor.redactText(buffer.readUtf8())
         }
 
         val response: Response
@@ -28,11 +30,11 @@ class RequestLoggingInterceptor : Interceptor {
         try {
             response = chain.proceed(request)
         } catch (e: Exception) {
-            error = e.message
+            error = SensitiveDataRedactor.redactText(e.message)
             Logging.logRequest(
                 LogEntry.RequestLog(
                     tag = "HTTP",
-                    url = request.url.toString(),
+                    url = redactedUrl,
                     method = request.method,
                     requestHeaders = requestHeaders,
                     requestBody = requestBody,
@@ -43,12 +45,12 @@ class RequestLoggingInterceptor : Interceptor {
         }
 
         val durationMs = System.currentTimeMillis() - startTime
-        val responseHeaders = response.headers.toMap()
+        val responseHeaders = SensitiveDataRedactor.redactHeaders(response.headers)
 
         Logging.logRequest(
             LogEntry.RequestLog(
                 tag = "HTTP",
-                url = request.url.toString(),
+                url = redactedUrl,
                 method = request.method,
                 requestHeaders = requestHeaders,
                 requestBody = requestBody,
@@ -60,15 +62,5 @@ class RequestLoggingInterceptor : Interceptor {
         )
 
         return response
-    }
-
-    private fun okhttp3.Headers.toMap(): Map<String, String> {
-        return names().associateWith { name ->
-            if (name.equals("Proxy-Authorization", ignoreCase = true)) {
-                "██"
-            } else {
-                get(name) ?: ""
-            }
-        }
     }
 }

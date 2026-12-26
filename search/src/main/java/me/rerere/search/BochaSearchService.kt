@@ -78,7 +78,6 @@ object BochaSearchService : SearchService<SearchServiceOptions.BochaOptions> {
                     json.decodeFromString<BochaResponse>(bodyRaw)
                 }.onFailure {
                     it.printStackTrace()
-                    println(bodyRaw)
                     error("Failed to decode response: $bodyRaw")
                 }.getOrThrow()
 
@@ -98,7 +97,6 @@ object BochaSearchService : SearchService<SearchServiceOptions.BochaOptions> {
                     )
                 )
             } else {
-                println(response.body.string())
                 error("response failed #${response.code}")
             }
         }

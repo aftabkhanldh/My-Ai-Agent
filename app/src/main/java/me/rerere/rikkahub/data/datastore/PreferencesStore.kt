@@ -40,6 +40,8 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.utils.SecretCipher
+import me.rerere.rikkahub.utils.SecretStringCodec
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
@@ -93,8 +95,9 @@ private fun createSettingsDataStore(context: Context): DataStore<Preferences> {
 class SettingsStore internal constructor(
     private val dataStore: DataStore<Preferences>,
     scope: CoroutineScope,
+    private val secretCodec: SecretStringCodec = SecretCipher,
 ) {
-    constructor(context: Context, scope: AppScope) : this(context.settingsStore, scope)
+    constructor(context: Context, scope: AppScope) : this(context.settingsStore, scope, SecretCipher)
 
     companion object {
         // 版本号
@@ -228,8 +231,11 @@ class SettingsStore internal constructor(
     init {
         // 整份设置的 JSON 解码很重，不能放在主线程
         scope.launch(Dispatchers.Default) {
+            var needsReencrypt = false
             state.value = try {
-                preferencesFlow.first().toSettings().normalized()
+                val preferences = preferencesFlow.first()
+                needsReencrypt = preferences.hasUnencryptedSecrets(secretCodec)
+                preferences.toSettings(secretCodec).normalized()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -237,6 +243,11 @@ class SettingsStore internal constructor(
                 Log.e(TAG, "Failed to load settings", e)
                 Runtime.getRuntime().halt(1)
                 throw e
+            }
+            if (needsReencrypt) {
+                runCatching { persist() }.onFailure {
+                    Log.w(TAG, "Failed to migrate plaintext secrets to encrypted storage", it)
+                }
             }
         }
     }
@@ -279,7 +290,7 @@ class SettingsStore internal constructor(
                 val latest = state.value
                 val base = persisted
                 if (latest !== base) {
-                    dataStore.edit { preferences -> preferences.putSettings(latest, base) }
+                    dataStore.edit { preferences -> preferences.putSettings(latest, base, secretCodec) }
                     persisted = latest
                 }
             }

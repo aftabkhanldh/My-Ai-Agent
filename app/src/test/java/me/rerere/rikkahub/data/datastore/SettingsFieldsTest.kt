@@ -36,21 +36,52 @@ class SettingsFieldsTest {
     @Test
     fun `settings survive a round trip through preferences`() {
         // 样本里和默认值相同的字段测不出读写是否对得上
-        val defaults = emptyPreferences().toSettings()
+        val defaults = emptyPreferences().toSettings(TestSecretCodec)
         assertEquals(
             emptyList<String>(),
             SETTINGS_FIELDS.filterNot { it.changed(defaults, SAMPLE) }.map { it.property.name },
         )
 
-        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE, secretCodec = TestSecretCodec) }
 
-        assertEquals(SAMPLE, preferences.toSettings())
+        assertEquals(SAMPLE, preferences.toSettings(TestSecretCodec))
     }
 
-    // 这里的 key 名和取值就是用户盘上的格式，改动它们等于丢掉已有的设置
+    @Test
+    fun `secret bearing fields are encrypted on disk and contain no plaintext secrets`() {
+        val secretSample = SAMPLE.copy(
+            providers = listOf(ProviderSetting.OpenAI(id = id(31), name = "Provider", apiKey = "sk-super-secret")),
+            webServerAccessPassword = "pw-super-secret",
+        )
+        val stored = mutablePreferencesOf().apply {
+            putSettings(secretSample, secretCodec = TestSecretCodec)
+        }
+
+        val providersRaw = stored[SettingsStore.PROVIDERS]!!
+        val webPasswordRaw = stored[SettingsStore.WEB_SERVER_ACCESS_PASSWORD]!!
+        assertFalse(providersRaw.contains("sk-super-secret"))
+        assertFalse(webPasswordRaw.contains("pw-super-secret"))
+        assertEquals(true, TestSecretCodec.isEncrypted(providersRaw))
+        assertEquals(true, TestSecretCodec.isEncrypted(webPasswordRaw))
+        assertEquals(secretSample, stored.toSettings(TestSecretCodec))
+    }
+
+    @Test
+    fun `legacy plaintext secret fields still decode and are flagged for reencryption`() {
+        val stored = mutablePreferencesOf(
+            SettingsStore.WEB_SERVER_ACCESS_PASSWORD to "legacy-plain-password",
+        )
+
+        assertEquals(true, stored.hasUnencryptedSecrets(TestSecretCodec))
+        assertEquals("legacy-plain-password", stored.toSettings(TestSecretCodec).webServerAccessPassword)
+    }
+
+    // Stored key names must stay compatible with existing data
     @Test
     fun `stored format stays compatible with existing data`() {
-        val stored = mutablePreferencesOf().apply { putSettings(SAMPLE) }.asMap().mapKeys { it.key.name }
+        val stored = mutablePreferencesOf().apply {
+            putSettings(SAMPLE, secretCodec = TestSecretCodec)
+        }.asMap().mapKeys { it.key.name }
 
         assertEquals(STORED_KEYS, stored.keys)
         assertEquals(false, stored["dynamic_color"])
@@ -66,7 +97,7 @@ class SettingsFieldsTest {
 
     @Test
     fun `missing keys read as first launch values`() {
-        val settings = emptyPreferences().toSettings()
+        val settings = emptyPreferences().toSettings(TestSecretCodec)
 
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.chatModelId)
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.fastModelId)
@@ -84,26 +115,33 @@ class SettingsFieldsTest {
     fun `unknown reasoning level reads as auto`() {
         val preferences = mutablePreferencesOf(SettingsStore.FAST_MODEL_REASONING_LEVEL to "REMOVED_LEVEL")
 
-        assertEquals(ReasoningLevel.AUTO, preferences.toSettings().fastModelReasoningLevel)
+        assertEquals(ReasoningLevel.AUTO, preferences.toSettings(TestSecretCodec).fastModelReasoningLevel)
     }
 
     @Test
     fun `clearing the asr provider removes its key`() {
-        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE, secretCodec = TestSecretCodec) }
 
-        preferences.putSettings(SAMPLE.copy(selectedASRProviderId = null), persisted = SAMPLE)
+        preferences.putSettings(
+            SAMPLE.copy(selectedASRProviderId = null),
+            persisted = SAMPLE,
+            secretCodec = TestSecretCodec,
+        )
 
         assertFalse(SettingsStore.SELECTED_ASR_PROVIDER in preferences)
-        assertEquals(null, preferences.toSettings().selectedASRProviderId)
+        assertEquals(null, preferences.toSettings(TestSecretCodec).selectedASRProviderId)
     }
 
     @Test
     fun `only changed fields are written`() {
-        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
-        // 盘上的值故意和已落盘的那份不一致：没变的字段如果也被重写，它就会变回去
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE, secretCodec = TestSecretCodec) }
         preferences[SettingsStore.TITLE_PROMPT] = "on disk"
 
-        preferences.putSettings(SAMPLE.copy(themeId = "changed"), persisted = SAMPLE)
+        preferences.putSettings(
+            SAMPLE.copy(themeId = "changed"),
+            persisted = SAMPLE,
+            secretCodec = TestSecretCodec,
+        )
 
         assertEquals("changed", preferences[SettingsStore.THEME_ID])
         assertEquals("on disk", preferences[SettingsStore.TITLE_PROMPT])

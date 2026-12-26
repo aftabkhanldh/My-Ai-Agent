@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.security.MessageDigest
 
 interface KeyRoulette {
     fun next(keys: String, providerId: String = ""): String
@@ -12,14 +13,14 @@ interface KeyRoulette {
         fun default(): KeyRoulette = DefaultKeyRoulette()
 
         /**
-         * LRU 轮询，持久化存储到 cacheDir/lru_key_roulette.json
-         * 通过 providerId 区分同类型的多个 provider 实例，在 next() 调用时传入
+         * LRU rotation persisted to cacheDir/lru_key_roulette.json using SHA-256 hashes
+         * so raw API keys are never written to cache storage.
          */
         fun lru(context: Context): KeyRoulette = LruKeyRoulette(context)
     }
 }
 
-private val SPLIT_KEY_REGEX = "[\\s,]+".toRegex() // 空格换行和逗号
+private val SPLIT_KEY_REGEX = "[\\s,]+".toRegex()
 
 private fun splitKey(key: String): List<String> {
     return key
@@ -27,6 +28,16 @@ private fun splitKey(key: String): List<String> {
         .map { it.trim() }
         .filter { it.isNotBlank() }
         .distinct()
+}
+
+private fun hashKey(apiKey: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(apiKey.toByteArray(Charsets.UTF_8))
+    return buildString(digest.size * 2) {
+        for (byte in digest) {
+            append(((byte.toInt() ushr 4) and 0xF).toString(16))
+            append((byte.toInt() and 0xF).toString(16))
+        }
+    }
 }
 
 private class DefaultKeyRoulette : KeyRoulette {
@@ -41,12 +52,11 @@ private class DefaultKeyRoulette : KeyRoulette {
 }
 
 private const val LRU_CACHE_FILE = "lru_key_roulette.json"
-private const val EXPIRE_DURATION_MS = 24 * 60 * 60 * 1000L // 1 天
+private const val EXPIRE_DURATION_MS = 24 * 60 * 60 * 1000L
 
-// 全局文件锁，防止多个 provider 实例并发读写同一文件
 private object LruFileLock
 
-// 文件结构: Map<providerId, Map<apiKey, lastUsedTimestamp>>
+// Stored structure: Map<providerId, Map<sha256KeyHash, lastUsedTimestamp>>
 private typealias LruCache = Map<String, Map<String, Long>>
 
 private class LruKeyRoulette(
@@ -60,26 +70,24 @@ private class LruKeyRoulette(
         synchronized(LruFileLock) {
             val now = System.currentTimeMillis()
             val allCache = loadCache().toMutableMap()
+            val hashedKeys = keyList.associateBy { hashKey(it) }
 
-            // 取本 provider 的记录，过滤掉已过期条目和不在当前 key 列表中的条目
             val providerCache = (allCache[providerId] ?: emptyMap())
-                .filter { (k, lastUsed) -> k in keyList && now - lastUsed < EXPIRE_DURATION_MS }
+                .filter { (hash, lastUsed) -> hash in hashedKeys && now - lastUsed < EXPIRE_DURATION_MS }
                 .toMutableMap()
 
-            // 优先选从未使用的 key，否则选最久未使用的
-            val selected = keyList.firstOrNull { it !in providerCache }
+            val selectedHash = hashedKeys.keys.firstOrNull { it !in providerCache }
                 ?: providerCache.minByOrNull { it.value }!!.key
 
-            providerCache[selected] = now
+            providerCache[selectedHash] = now
             allCache[providerId] = providerCache
 
-            // 清理整个 provider 条目均已过期的记录
             allCache.entries.removeIf { (id, cache) ->
                 id != providerId && cache.values.all { now - it >= EXPIRE_DURATION_MS }
             }
 
             saveCache(allCache)
-            return selected
+            return hashedKeys.getValue(selectedHash)
         }
     }
 

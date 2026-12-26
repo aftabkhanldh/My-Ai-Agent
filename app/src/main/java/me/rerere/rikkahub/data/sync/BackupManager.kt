@@ -10,12 +10,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.common.security.SensitiveDataRedactor
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
@@ -210,8 +213,53 @@ class BackupManager(
         // 启动次数不在 Settings 里，备份文件里仍放在 settings.json 的这个字段，和旧备份保持一致
         private const val LAUNCH_COUNT_KEY = "launchCount"
 
+        private val SECRET_JSON_KEYS = setOf(
+            "apiKey",
+            "api_key",
+            "privateKey",
+            "private_key",
+            "accessToken",
+            "access_token",
+            "refreshToken",
+            "refresh_token",
+            "clientSecret",
+            "client_secret",
+            "secretAccessKey",
+            "secret_access_key",
+            "accessKeyId",
+            "access_key_id",
+            "sessionToken",
+            "session_token",
+            "password",
+            "proxyPassword",
+            "webServerAccessPassword",
+            "githubToken",
+            "token",
+        )
+
+        internal fun sanitizeSettingsElement(element: JsonElement): JsonElement = when (element) {
+            is JsonObject -> {
+                val headerName = element["name"]?.let { (it as? JsonPrimitive)?.content }
+                    ?: element["first"]?.let { (it as? JsonPrimitive)?.content }
+                val isSensitiveHeaderEntry = headerName != null && SensitiveDataRedactor.isSensitiveHeader(headerName)
+                JsonObject(
+                    element.mapValues { (key, value) ->
+                        when {
+                            key in SECRET_JSON_KEYS && value is JsonPrimitive && value.isString -> JsonPrimitive("")
+                            isSensitiveHeaderEntry && (key == "value" || key == "second") && value is JsonPrimitive ->
+                                JsonPrimitive("")
+                            else -> sanitizeSettingsElement(value)
+                        }
+                    }
+                )
+            }
+            is JsonArray -> JsonArray(element.map { sanitizeSettingsElement(it) })
+            else -> element
+        }
+
         private fun Json.encodeSettings(settings: Settings, launchCount: Int): String {
-            val fields = encodeToJsonElement(settings).jsonObject + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
+            val sanitized = sanitizeSettingsElement(encodeToJsonElement(settings)).jsonObject
+            val fields = sanitized + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
             return encodeToString(JsonObject(fields))
         }
 
