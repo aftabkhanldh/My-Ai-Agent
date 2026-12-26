@@ -59,10 +59,13 @@ class SettingsFieldsTest {
 
         val providersRaw = stored[SettingsStore.PROVIDERS]!!
         val webPasswordRaw = stored[SettingsStore.WEB_SERVER_ACCESS_PASSWORD]!!
+        val githubRaw = stored[SettingsStore.GITHUB_CONFIG]!!
         assertFalse(providersRaw.contains("sk-super-secret"))
         assertFalse(webPasswordRaw.contains("pw-super-secret"))
+        assertFalse(githubRaw.contains("ghp_test_sample_token"))
         assertEquals(true, TestSecretCodec.isEncrypted(providersRaw))
         assertEquals(true, TestSecretCodec.isEncrypted(webPasswordRaw))
+        assertEquals(true, TestSecretCodec.isEncrypted(githubRaw))
         assertEquals(secretSample, stored.toSettings(TestSecretCodec))
     }
 
@@ -188,6 +191,10 @@ private val SAMPLE = Settings(
     searchCommonOptions = SearchCommonOptions(resultSize = 3),
     searchServiceSelected = 1,
     mcpServers = listOf(McpServerConfig.SseTransportServer(id = id(8), url = "https://example.com/sse")),
+    gitHubConfig = me.rerere.rikkahub.data.github.GitHubConfig(
+        accessToken = "ghp_test_sample_token",
+        login = "octocat",
+    ),
     webDavConfig = WebDavConfig(url = "https://dav.example.com"),
     s3Config = S3Config(bucket = "backup"),
     uploadS3Config = S3Config(bucket = "upload"),
@@ -243,6 +250,7 @@ private val STORED_KEYS = setOf(
     "search_common",
     "search_selected",
     "mcp_servers",
+    "github_config",
     "webdav_config",
     "s3_config",
     "upload_s3_config",

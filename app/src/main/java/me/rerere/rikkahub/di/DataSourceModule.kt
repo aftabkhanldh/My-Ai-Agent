@@ -327,4 +327,12 @@ val dataSourceModule = module {
     single {
         MediaGenerationManager(client = get())
     }
+
+    single {
+        me.rerere.rikkahub.data.github.GitHubApiClient(okHttpClient = get())
+    }
+
+    single {
+        me.rerere.rikkahub.data.github.GitHubStagingStore()
+    }
 }

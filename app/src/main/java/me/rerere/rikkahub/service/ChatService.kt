@@ -1292,6 +1292,33 @@ class ChatService(
         }
     }
 
+    suspend fun updateGitHubTarget(
+        conversationId: Uuid,
+        repo: String?,
+        branch: String?,
+        baseBranch: String?,
+        agentEnabled: Boolean,
+    ) {
+        val settings = settingsStore.awaitLoaded()
+        withLoadedSession(conversationId) { session ->
+            session.updateMetadata(
+                transform = { conv ->
+                    val bound = conv.bindConfig(settings)
+                    val cfg = bound.config ?: me.rerere.rikkahub.data.model.ConversationConfig()
+                    bound.copy(
+                        config = cfg.copy(
+                            githubRepo = repo?.takeIf { it.isNotBlank() },
+                            githubBranch = branch?.takeIf { it.isNotBlank() },
+                            githubBaseBranch = baseBranch?.takeIf { it.isNotBlank() },
+                            githubAgentEnabled = agentEnabled && !repo.isNullOrBlank(),
+                        )
+                    )
+                },
+                persist = conversationRepo::updateConversationConfig,
+            )
+        }
+    }
+
     suspend fun updateConversationSystemPrompt(conversationId: Uuid, systemPrompt: String?) {
         updateColumn(
             conversationId = conversationId,

@@ -46,6 +46,8 @@ class ChatToolFactory(
     private val skillManager: SkillManager,
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val gitHubClient: me.rerere.rikkahub.data.github.GitHubApiClient,
+    private val gitHubStagingStore: me.rerere.rikkahub.data.github.GitHubStagingStore,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -53,6 +55,10 @@ class ChatToolFactory(
         model: Model,
         conversationId: Uuid,
         workspaceCwd: String? = null,
+        githubRepo: String? = null,
+        githubBranch: String? = null,
+        githubBaseBranch: String? = null,
+        githubAgentEnabled: Boolean = false,
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
@@ -68,6 +74,19 @@ class ChatToolFactory(
                 addAll(createConversationTools(conversationRepository, assistant.id))
             }
             addAll(workspaceTools)
+            if (githubAgentEnabled && !githubRepo.isNullOrBlank()) {
+                addAll(
+                    createGitHubAgentTools(
+                        gitHubConfig = settings.gitHubConfig,
+                        gitHubClient = gitHubClient,
+                        stagingStore = gitHubStagingStore,
+                        conversationId = conversationId,
+                        repoFullName = githubRepo,
+                        branch = githubBranch.orEmpty(),
+                        defaultBranch = githubBaseBranch,
+                    )
+                )
+            }
             if (assistant.enabledSkills.isNotEmpty()) {
                 addAll(
                     createSkillTools(

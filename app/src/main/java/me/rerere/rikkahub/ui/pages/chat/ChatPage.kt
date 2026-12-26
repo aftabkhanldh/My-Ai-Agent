@@ -68,18 +68,24 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.hugeicons.stroke.Bug01
 import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.GitFork
+import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
+import me.rerere.rikkahub.data.github.GitHubApiClient
+import me.rerere.rikkahub.data.github.GitHubStagingStore
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -100,6 +106,9 @@ import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
+import me.rerere.rikkahub.ui.pages.github.GitHubActionsSheet
+import me.rerere.rikkahub.ui.pages.github.GitHubDiffCommitSheet
+import me.rerere.rikkahub.ui.pages.github.GitHubRepoBranchSheet
 import me.rerere.rikkahub.ui.pages.home.isHomeTwoPane
 import me.rerere.rikkahub.utils.base64Decode
 import me.rerere.rikkahub.utils.navigateToChatPage
@@ -308,7 +317,26 @@ private fun ChatPageContent(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val workspaceRepository: WorkspaceRepository = koinInject()
+    val gitHubClient: GitHubApiClient = koinInject()
+    val gitHubStagingStore: GitHubStagingStore = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
+
+    val githubRepo = conversation.config?.githubRepo
+    val githubBranch = conversation.config?.githubBranch
+    val githubBaseBranch = conversation.config?.githubBaseBranch ?: "main"
+    val githubAgentEnabled = conversation.config?.githubAgentEnabled ?: false
+    val stagedChangesFlow = remember(conversation.id, githubRepo, githubBranch) {
+        if (!githubRepo.isNullOrBlank() && !githubBranch.isNullOrBlank()) {
+            gitHubStagingStore.observeChanges(conversation.id.toString(), githubRepo, githubBranch)
+        } else {
+            null
+        }
+    }
+    val stagedChanges = stagedChangesFlow?.collectAsStateWithLifecycle()?.value.orEmpty()
+
+    var showGitHubRepoSheet by remember { mutableStateOf(false) }
+    var showGitHubDiffSheet by remember { mutableStateOf(false) }
+    var showGitHubActionsSheet by remember { mutableStateOf(false) }
 
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val selectionState = rememberChatSelectionState()
@@ -387,7 +415,13 @@ private fun ChatPageContent(
                     },
                     onUpdateTitle = {
                         vm.updateTitle(it)
-                    }
+                    },
+                    githubRepo = githubRepo,
+                    githubBranch = githubBranch,
+                    stagedCount = stagedChanges.size,
+                    onOpenGitHubRepo = { showGitHubRepoSheet = true },
+                    onOpenGitHubDiff = { showGitHubDiffSheet = true },
+                    onOpenGitHubActions = { showGitHubActionsSheet = true },
                 )
             },
             bottomBar = {
@@ -562,6 +596,51 @@ private fun ChatPageContent(
                 onDismiss = { showFilesSheet = false },
             )
         }
+
+        if (showGitHubRepoSheet) {
+            GitHubRepoBranchSheet(
+                gitHubConfig = setting.gitHubConfig,
+                gitHubClient = gitHubClient,
+                currentRepo = githubRepo,
+                currentBranch = githubBranch,
+                currentBaseBranch = githubBaseBranch,
+                currentAgentEnabled = githubAgentEnabled,
+                onSelect = { repo, branch, baseBranch, agentEnabled ->
+                    vm.updateGitHubTarget(repo, branch, baseBranch, agentEnabled)
+                },
+                onOpenGitHubSettings = {
+                    navController.navigate(Screen.SettingGitHub)
+                },
+                onDismiss = { showGitHubRepoSheet = false },
+            )
+        }
+
+        if (showGitHubDiffSheet && !githubRepo.isNullOrBlank() && !githubBranch.isNullOrBlank()) {
+            GitHubDiffCommitSheet(
+                conversationId = conversation.id.toString(),
+                repoFullName = githubRepo,
+                branch = githubBranch,
+                baseBranch = githubBaseBranch,
+                gitHubConfig = setting.gitHubConfig,
+                gitHubClient = gitHubClient,
+                stagingStore = gitHubStagingStore,
+                onOpenRepoPicker = { showGitHubRepoSheet = true },
+                onDismiss = { showGitHubDiffSheet = false },
+            )
+        }
+
+        if (showGitHubActionsSheet && !githubRepo.isNullOrBlank()) {
+            GitHubActionsSheet(
+                repoFullName = githubRepo,
+                branch = githubBranch,
+                gitHubConfig = setting.gitHubConfig,
+                gitHubClient = gitHubClient,
+                onSendErrorToAgent = { prompt ->
+                    inputState.setMessageText(prompt)
+                },
+                onDismiss = { showGitHubActionsSheet = false },
+            )
+        }
     }
 }
 
@@ -652,7 +731,13 @@ private fun TopBar(
     onShowOverview: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
-    onUpdateTitle: (String) -> Unit
+    onUpdateTitle: (String) -> Unit,
+    githubRepo: String?,
+    githubBranch: String?,
+    stagedCount: Int,
+    onOpenGitHubRepo: () -> Unit,
+    onOpenGitHubDiff: () -> Unit,
+    onOpenGitHubActions: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
@@ -737,6 +822,11 @@ private fun TopBar(
                         }
                         val baseSubtitle =
                             "${assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }} / ${chatModel.displayName} (${provider.name})"
+                        val repoSuffix = if (!githubRepo.isNullOrBlank()) {
+                            " · $githubRepo@${githubBranch.orEmpty().ifBlank { "main" }}"
+                        } else {
+                            ""
+                        }
                         val fullSubtitle = if (chatTotals.first > 0L) {
                             val tokText = formatCompactTokens(chatTotals.first)
                             val costText = if (chatTotals.third.first > 0) {
@@ -744,9 +834,9 @@ private fun TopBar(
                             } else {
                                 ""
                             }
-                            "$baseSubtitle · $tokText tok$costText"
+                            "$baseSubtitle · $tokText tok$costText$repoSuffix"
                         } else {
-                            baseSubtitle
+                            "$baseSubtitle$repoSuffix"
                         }
                         Text(
                             text = fullSubtitle,
@@ -768,6 +858,15 @@ private fun TopBar(
                 showBackground = showCapsuleBackground,
                 modifier = Modifier.padding(start = 4.dp, end = 8.dp),
             ) {
+                if (stagedCount > 0) {
+                    IconButton(onClick = onOpenGitHubDiff) {
+                        Icon(
+                            HugeIcons.GitFork,
+                            contentDescription = "Diff preview ($stagedCount staged)",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = {
                         onNewChat()
@@ -777,6 +876,11 @@ private fun TopBar(
                 }
                 ChatPageMenu(
                     enabled = conversation.messageNodes.isNotEmpty(),
+                    githubRepoAttached = !githubRepo.isNullOrBlank(),
+                    stagedCount = stagedCount,
+                    onOpenGitHubRepo = onOpenGitHubRepo,
+                    onOpenGitHubDiff = onOpenGitHubDiff,
+                    onOpenGitHubActions = onOpenGitHubActions,
                     onShowOverview = onShowOverview,
                     onExport = onExport,
                     onDelete = onDelete,
@@ -826,6 +930,11 @@ private fun TopBar(
 @Composable
 private fun ChatPageMenu(
     enabled: Boolean,
+    githubRepoAttached: Boolean,
+    stagedCount: Int,
+    onOpenGitHubRepo: () -> Unit,
+    onOpenGitHubDiff: () -> Unit,
+    onOpenGitHubActions: () -> Unit,
     onShowOverview: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
@@ -838,6 +947,7 @@ private fun ChatPageMenu(
         icon: ImageVector,
         index: Int,
         count: Int,
+        itemEnabled: Boolean = enabled,
         destructive: Boolean = false,
         onClick: () -> Unit,
     ) {
@@ -849,7 +959,7 @@ private fun ChatPageMenu(
             },
             shape = MenuDefaults.itemShape(index = index, count = count).shape,
             leadingIcon = { Icon(icon, contentDescription = null) },
-            enabled = enabled,
+            enabled = itemEnabled,
             colors = if (destructive) {
                 val errorColor = MaterialTheme.colorScheme.error
                 MenuDefaults.itemColors(textColor = errorColor, leadingIconColor = errorColor)
@@ -867,7 +977,37 @@ private fun ChatPageMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 3)) {
+                val ghCount = if (githubRepoAttached) 3 else 1
+                MenuItem(
+                    text = if (githubRepoAttached) "GitHub Repo & Branch" else "Connect GitHub Repo",
+                    icon = HugeIcons.Github,
+                    index = 0,
+                    count = ghCount,
+                    itemEnabled = true,
+                    onClick = onOpenGitHubRepo,
+                )
+                if (githubRepoAttached) {
+                    MenuItem(
+                        text = if (stagedCount > 0) "Diff & Commit ($stagedCount)" else "Diff & Commit",
+                        icon = HugeIcons.GitFork,
+                        index = 1,
+                        count = ghCount,
+                        itemEnabled = true,
+                        onClick = onOpenGitHubDiff,
+                    )
+                    MenuItem(
+                        text = "GitHub Actions",
+                        icon = HugeIcons.Bug01,
+                        index = 2,
+                        count = ghCount,
+                        itemEnabled = true,
+                        onClick = onOpenGitHubActions,
+                    )
+                }
+            }
+            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 3)) {
                 MenuItem(
                     text = stringResource(R.string.chat_page_conversation_map),
                     icon = HugeIcons.LeftToRightListBullet,
@@ -884,7 +1024,7 @@ private fun ChatPageMenu(
                 )
             }
             Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 2, count = 3)) {
                 MenuItem(
                     text = stringResource(R.string.delete),
                     icon = HugeIcons.Delete01,

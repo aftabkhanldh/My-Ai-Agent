@@ -26,6 +26,10 @@ data class ConversationConfig(
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
     val enabledSkills: Set<String> = emptySet(),
+    val githubRepo: String? = null,
+    val githubBranch: String? = null,
+    val githubBaseBranch: String? = null,
+    val githubAgentEnabled: Boolean = false,
 )
 
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
@@ -70,7 +74,11 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                 } else {
                     // 内置搜索是模型自身的能力，换模型后跟随新模型的开关
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
-                }
+                },
+                githubRepo = config.githubRepo,
+                githubBranch = config.githubBranch,
+                githubBaseBranch = config.githubBaseBranch,
+                githubAgentEnabled = config.githubAgentEnabled,
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,

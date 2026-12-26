@@ -198,6 +198,9 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // MCP (encrypted at rest: custom headers and OAuth tokens/secrets)
         encryptedJson(MCP_SERVERS, Settings::mcpServers) { copy(mcpServers = it) },
 
+        // GitHub (encrypted at rest: Personal Access Token)
+        encryptedJson(GITHUB_CONFIG, Settings::gitHubConfig) { copy(gitHubConfig = it) },
+
         // WebDAV (encrypted at rest: password)
         encryptedJson(WEBDAV_CONFIG, Settings::webDavConfig) { copy(webDavConfig = it) },
 

@@ -106,6 +106,8 @@ val appModule = module {
             skillManager = get(),
             workspaceRepository = get(),
             backgroundShellManager = get(),
+            gitHubClient = get(),
+            gitHubStagingStore = get(),
         )
     }
 

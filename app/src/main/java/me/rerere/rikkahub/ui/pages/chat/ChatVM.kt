@@ -474,6 +474,17 @@ class ChatVM(
         }
     }
 
+    fun updateGitHubTarget(
+        repo: String?,
+        branch: String?,
+        baseBranch: String?,
+        agentEnabled: Boolean,
+    ) {
+        viewModelScope.launch {
+            chatService.updateGitHubTarget(_conversationId, repo, branch, baseBranch, agentEnabled)
+        }
+    }
+
     fun toggleMessageFavorite(node: MessageNode) {
         viewModelScope.launch {
             val currentlyFavorited = favoriteRepository.isNodeFavorited(_conversationId, node.id)

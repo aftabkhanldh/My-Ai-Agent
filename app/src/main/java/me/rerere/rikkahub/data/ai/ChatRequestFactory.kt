@@ -122,6 +122,10 @@ class ChatRequestFactory(
                 model = model,
                 conversationId = conversation.id,
                 workspaceCwd = conversation.workspaceCwd,
+                githubRepo = conversation.config?.githubRepo,
+                githubBranch = conversation.config?.githubBranch,
+                githubBaseBranch = conversation.config?.githubBaseBranch,
+                githubAgentEnabled = conversation.config?.githubAgentEnabled ?: false,
             ),
         )
     }

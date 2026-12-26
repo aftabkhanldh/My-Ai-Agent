@@ -150,6 +150,9 @@ class SettingsStore internal constructor(
         // MCP
         val MCP_SERVERS = stringPreferencesKey("mcp_servers")
 
+        // GitHub (encrypted at rest: PAT token)
+        val GITHUB_CONFIG = stringPreferencesKey("github_config")
+
         // WebDAV
         val WEBDAV_CONFIG = stringPreferencesKey("webdav_config")
 
