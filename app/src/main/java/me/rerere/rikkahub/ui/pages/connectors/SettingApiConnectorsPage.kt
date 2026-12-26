@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import me.rerere.ai.provider.CustomHeader
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Connect
@@ -316,7 +317,7 @@ private fun ApiConnectorEditorSheet(
     var schemaJson by remember { mutableStateOf(initial.parametersJsonSchema) }
     var timeoutInput by remember { mutableStateOf(initial.timeoutSeconds.toString()) }
     var customHeadersText by remember {
-        mutableStateOf(initial.customHeaders.entries.joinToString("\n") { "${it.key}: ${it.value}" })
+        mutableStateOf(initial.customHeaders.joinToString("\n") { "${it.name}: ${it.value}" })
     }
     var needsApproval by remember { mutableStateOf(initial.needsApproval) }
     var showSecret by remember { mutableStateOf(false) }
@@ -326,15 +327,19 @@ private fun ApiConnectorEditorSheet(
     var testResult by remember { mutableStateOf<ApiConnectorResponse?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    fun parseCustomHeaders(): Map<String, String> = customHeadersText
+    fun parseCustomHeaders(): List<CustomHeader> = customHeadersText
         .lineSequence()
         .mapNotNull { line ->
             val idx = line.indexOf(':')
-            if (idx <= 0) null
-            else line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+            if (idx <= 0) {
+                null
+            } else {
+                val key = line.substring(0, idx).trim()
+                val value = line.substring(idx + 1).trim()
+                if (key.isEmpty()) null else CustomHeader(name = key, value = value)
+            }
         }
-        .filter { (k, _) -> k.isNotEmpty() }
-        .toMap()
+        .toList()
 
     fun currentConfig() = initial.copy(
         name = name.trim(),

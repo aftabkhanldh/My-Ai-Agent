@@ -31,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -204,14 +205,16 @@ fun AgentsPage() {
             }
 
             item("agent_detail") {
+                val enterEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                val exitEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                 AnimatedContent(
                     targetState = selectedSection,
                     transitionSpec = {
                         val forward = targetState.ordinal >= initialState.ordinal
                         val offset = if (forward) 1 else -1
-                        (fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                        (fadeIn(enterEffects) +
                             slideInHorizontally { it / 6 * offset }) togetherWith
-                            (fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                            (fadeOut(exitEffects) +
                                 slideOutHorizontally { -it / 6 * offset })
                     },
                     label = "agent_section_content",

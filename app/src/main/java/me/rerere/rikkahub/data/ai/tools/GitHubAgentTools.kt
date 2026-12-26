@@ -574,11 +574,13 @@ fun createGitHubAgentTools(
                 } else {
                     val failedJobs = jobs.filter { it.conclusion == "failure" }
                     if (failedJobs.isNotEmpty()) {
-                        failedJobs.take(4).joinToString("\n\n---\n\n") { failedJob ->
-                            "Failed job: ${failedJob.name}\n" +
-                                runCatching { gitHubClient.getJobLogs(gitHubConfig, repoRef, failedJob.id) }
+                        buildList {
+                            for (failedJob in failedJobs.take(4)) {
+                                val jobLog = runCatching { gitHubClient.getJobLogs(gitHubConfig, repoRef, failedJob.id) }
                                     .getOrElse { "Could not fetch job logs: ${it.message}" }
-                        }
+                                add("Failed job: ${failedJob.name}\n$jobLog")
+                            }
+                        }.joinToString("\n\n---\n\n")
                     } else {
                         gitHubClient.getWorkflowRunLogs(gitHubConfig, repoRef, runId)
                     }

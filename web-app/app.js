@@ -1558,10 +1558,10 @@ function bindEvents() {
   $("closeSidebarBtn").onclick = closeSidebarMobile;
   $("sidebarScrim").onclick = closeSidebarMobile;
   $("newChatBtn").onclick = createNewChat;
-  $("openSettingsBtn").onclick = () => openSettings("providersTab");
+  $("openSettingsBtn").onclick = () => { closeSidebarMobile(); openSettings("providersTab"); };
   $("modelPillBtn").onclick = () => openSettings("modelTab");
-  $("openUsageBtn").onclick = openUsageModal;
-  $("openGitHubBtn").onclick = () => openGitHubModal();
+  $("openUsageBtn").onclick = () => { closeSidebarMobile(); openUsageModal(); };
+  $("openGitHubBtn").onclick = () => { closeSidebarMobile(); openGitHubModal(); };
   $("changeRepoBtn").onclick = () => openGitHubModal();
   $("diffBadgeBtn").onclick = openDiffModal;
   $("actionsBtn").onclick = openActionsModal;
