@@ -86,7 +86,7 @@ object SensitiveDataRedactor {
     }
 
     fun redactUrl(rawUrl: String): String {
-        val url = rawUrl.toHttpUrlOrNull() ?: return redactText(rawUrl)
+        val url = rawUrl.toHttpUrlOrNull() ?: return redactText(rawUrl) ?: rawUrl
         if (url.querySize == 0) return rawUrl
         var modified = false
         val builder = url.newBuilder()
