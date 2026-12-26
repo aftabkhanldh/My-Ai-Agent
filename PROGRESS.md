@@ -10,7 +10,8 @@ Last updated: 2026-12-26 (branch `feat/ruak-agent-32bit-cloud`)
 - Added safe runtime FTS5 fallback in `SQLiteConfiguration.kt` and `MessageFtsManager.kt` (`unicode61` + `snippet()` + `buildUnicode61MatchQuery` if `simple` unavailable).
 - Created `DeviceAbi.kt` and hid 64-bit-only local PRoot Linux workspaces on 32-bit devices while keeping SSH (`WorkspacePage`, `WorkspaceDetailPage`, `WorkspaceTerminalSessionManager`, `WorkspaceSelectSheet`, `AssistantBasicPage`).
 - Fixed `UpdateChecker.kt` & `UpdateCard.kt` to prioritize device-matching ABI APK, warn on incompatible ABI, and properly order `-build.N` tags above bare core and prereleases (`-rc.1`).
-- Updated `.github/workflows/ci.yml` and `.github/workflows/build-apk.yml` to verify `lib/armeabi-v7a/` contains `libsimple.so`, `libsqlite3x.so`, `libquickjs.so`, `libtermux.so`, and `libworkspace.so`.
+- Updated `.github/workflows/ci.yml` and `.github/workflows/build-apk.yml` to run strict `scripts/verify-armv7-apk.sh` (verifies `lib/armeabi-v7a/` exists, core 5 `.so` present, valid ELF32 `EM_ARM` headers, and full parity with every `.so` in `arm64-v8a`/`x86_64`/`universal` APKs) plus parallel `web-app-check` job running `scripts/test-web-app.mjs` (syntax, asset, markdown `$`, and `360x780` headless Chrome test with 0 console errors).
+- Verified first full green Android CI run `51915952556` (`app-github-armeabi-v7a-debug.apk` 59 MB, all 11 native libs present).
 - Added `app/src/test/java/me/rerere/rikkahub/utils/RuakAgentCoreTest.kt`.
 
 ### TASK 2 — Branding & Icons

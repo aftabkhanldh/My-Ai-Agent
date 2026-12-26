@@ -9,7 +9,31 @@ on:
   workflow_dispatch:
 
 jobs:
+  web-app-check:
+    name: web-app syntax & mobile browser check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Ensure Chromium/Chrome is available
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y chromium-browser || sudo apt-get install -y chromium
+          fi
+          command -v google-chrome || command -v chromium || command -v chromium-browser
+
+      - name: Run web-app syntax, unit, and 360x780 headless browser tests
+        run: node scripts/test-web-app.mjs
+
   check:
+    name: Android unit tests & debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -43,11 +67,6 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Check standalone web-app syntax
-        run: |
-          node --check web-app/app.js
-          test -f web-app/index.html && test -f web-app/styles.css && test -f web-app/assets/ruak-banner.png
-
       - name: Run unit tests
         run: |
           chmod +x gradlew
@@ -56,17 +75,10 @@ jobs:
       - name: Build GitHub Debug APK
         run: ./gradlew assembleGithubDebug --stacktrace
 
-      - name: Verify armeabi-v7a Debug APK contents
+      - name: Verify armeabi-v7a folder and full native library parity
         run: |
           ls -lh app/build/outputs/apk/github/debug/
-          ARMV7_APK=$(ls app/build/outputs/apk/github/debug/*-armeabi-v7a-debug.apk | head -n1)
-          test -f "$ARMV7_APK" || { echo "::error::Missing armeabi-v7a debug APK!"; exit 1; }
-          echo "=== armeabi-v7a debug APK native libs ==="
-          unzip -l "$ARMV7_APK" | grep 'lib/armeabi-v7a/' || true
-          for req in libsimple.so libsqlite3x.so libquickjs.so libtermux.so libworkspace.so; do
-            unzip -l "$ARMV7_APK" | grep -q "lib/armeabi-v7a/${req}" || { echo "::error::Missing lib/armeabi-v7a/${req} in debug APK!"; exit 1; }
-          done
-          echo "Verified all required armeabi-v7a native libraries in debug APK."
+          bash scripts/verify-armv7-apk.sh app/build/outputs/apk/github/debug
 
       - name: Upload Debug APK artifact
         if: success()
