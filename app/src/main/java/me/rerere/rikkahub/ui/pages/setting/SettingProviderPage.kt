@@ -213,6 +213,30 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 ),
             )
 
+            var showThirdPartySheet by remember { mutableStateOf(false) }
+            androidx.compose.material3.FilledTonalButton(
+                onClick = { showThirdPartySheet = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Add Third-Party API (OpenAI Compatible)",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (showThirdPartySheet) {
+                me.rerere.rikkahub.ui.pages.setting.components.ThirdPartyOpenAIApiSheet(
+                    onSave = { provider ->
+                        addProvider(provider)
+                        showThirdPartySheet = false
+                    },
+                    onDismiss = { showThirdPartySheet = false },
+                )
+            }
 
             LazyColumn(
                 modifier = Modifier

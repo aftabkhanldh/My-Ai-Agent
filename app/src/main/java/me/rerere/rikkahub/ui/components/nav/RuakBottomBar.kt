@@ -33,10 +33,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.BubbleChat
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Github
+import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Settings03
 
 enum class RuakTab(
@@ -45,6 +47,7 @@ enum class RuakTab(
 ) {
     CHAT("Chat", HugeIcons.BubbleChat),
     GITHUB("GitHub", HugeIcons.Github),
+    ANTIGRAVITY("Antigravity", HugeIcons.Rocket01),
     AGENTS("Agents", HugeIcons.ComputerTerminal01),
     SETTINGS("Settings", HugeIcons.Settings03),
 }
@@ -70,7 +73,7 @@ fun RuakBottomBar(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .height(68.dp)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
@@ -115,8 +118,8 @@ fun RuakBottomBar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(56.dp)
-                                .height(30.dp)
+                                .width(46.dp)
+                                .height(28.dp)
                                 .clip(RoundedCornerShape(50))
                                 .background(pillColor),
                             contentAlignment = Alignment.Center,
@@ -126,7 +129,7 @@ fun RuakBottomBar(
                                 contentDescription = tab.label,
                                 tint = contentColor,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(19.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
@@ -136,6 +139,7 @@ fun RuakBottomBar(
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             ),
                             color = if (selected) {

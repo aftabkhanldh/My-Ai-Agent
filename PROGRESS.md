@@ -1,8 +1,29 @@
 # PROGRESS.md — RUAK AGENT
 
-Last updated: 2026-12-26 (branch `feat/ruak-v2-oauth-workspace-agents`)
+Last updated: 2026-12-26 (branch `feat/ruak-v3-splash-antigravity-tools`)
 
 ## Completed
+### V3 Final Upgrade — Dark Splash Screen, Third-Party OpenAI API, Antigravity Tab, `github_merge_pr`, `github_switch_branch` & Debug Banner Removal
+- **Cold-Start Dark Splash Screen (Zero White Flash):**
+  - Generated `app/src/main/res/drawable-nodpi/ruak_splash_art.webp` (`720x1280`, 88 KB) from the user's attached RUAK AGENT splash image (background `#090C11`).
+  - Replaced light `windowBackground` (`#FFFEF7FF`) in `values/themes.xml` and `values-night/themes.xml` with `#FF090C11` dark launch theme, and added `values-v31/themes.xml` (`windowSplashScreenBackground`, `windowSplashScreenAnimatedIcon`) for Android 12+.
+  - Created `RuakSplashOverlay.kt` with full-screen artwork + smooth 4dp cyan (`#67E4E9`) → gold (`#FFBE4A`) indeterminate loading bar above the footer credit; fades out smoothly after initialization (`RouteActivity.kt`).
+- **Remove `[DEBUG]` Watermark:**
+  - Removed the `if (BuildConfig.DEBUG) { Text("[DEBUG]", ...) }` top overlay completely from `RouteActivity.kt` so debug APKs stay clean.
+- **Third-Party OpenAI-Compatible API Setup:**
+  - Created `ThirdPartyOpenAIApiSheet.kt` with Display Name, Base URL, optional Password API Key, optional API Path suffix (default `/chat/completions`), **`Discover Models`** (`GET {baseUrl}/models` + selectable chips + manual fallback), **`Test Connection`** (`POST {baseUrl}{path}` minimal ping), and encrypted DataStore save via `SettingProviderPage.kt`.
+  - Added prominent **"Add Third-Party API (OpenAI Compatible)"** button at the top of `SettingProviderPage.kt`.
+- **5-Tab Bottom Bar with Persistent Antigravity In-App Tab:**
+  - Updated `RuakBottomBar.kt` to **Chat | GitHub | Antigravity | Agents | Settings** (`HugeIcons.Rocket01`, sized cleanly for narrow phones).
+  - Created `AntigravityTabPage.kt` (`AntigravityPersistentTabHost`) loading `https://antigravity.google` inside a persistent in-app `WebView` mounted in `RouteActivity.kt` (`zIndex` visibility + `onResume`/`onPause`), preserving DOM state, scroll, and cookies across tab switches with zero memory before first tap.
+  - Handles Google OAuth honestly (no User-Agent spoofing): shows 1-tap Chrome Custom Tab sign-in banner when navigating to `accounts.google.com`.
+- **New GitHub Agent Tools:**
+  - Added `getBranch`, `mergePullRequest`, `executePut`, `executeDelete` to `GitHubApiClient.kt` (skips deleting protected/default branches after merge).
+  - Added `carryOver` to `GitHubStagingStore.kt` so staged local edits move intact when switching branches.
+  - Added `github_merge_pr` (`needsApproval = { true }`, `method = merge|squash|rebase` default `squash`, `delete_branch` default `true`) and `github_switch_branch` (`needsApproval = { false }`, carries over staged edits, updates conversation + global active branch via `ChatService` callback) to `GitHubAgentTools.kt`.
+- **Unit Tests:**
+  - Added `app/src/test/java/me/rerere/rikkahub/data/github/GitHubV3Test.kt` (`carryOver`, `OpenAICompatUrlHelper`, 5-tab `RuakTab`).
+
 ### V2 Production Upgrade — OAuth Device Flow, Active Workspace, Tool Resilience, Smart Launchers & Polish
 - **One-Tap GitHub OAuth Device Flow + Persistent Session:**
   - Added `GitHubDeviceAuthClient.kt` (official `github.com/login/device/code` & `oauth/access_token` polling with `authorization_pending`, `slow_down` +5s backoff, `expired_token`, `access_denied`, zero secret logging) registered in `DataSourceModule.kt`.

@@ -44,14 +44,17 @@ fun createGitHubAgentTools(
     branch: String,
     defaultBranch: String?,
     autoCommitFeatureBranches: Boolean = false,
+    onSwitchBranch: (suspend (String) -> Unit)? = null,
 ): List<Tool> {
     if (!gitHubConfig.isConnected) return emptyList()
     val repoRef = GitHubRepoRef.parse(repoFullName) ?: return emptyList()
     val cid = conversationId.toString()
-    val activeBranch = branch.ifBlank { defaultBranch.orEmpty().ifBlank { "main" } }
+    var activeBranch = branch.ifBlank { defaultBranch.orEmpty().ifBlank { "main" } }
     val effectiveBase = defaultBranch?.takeIf { it.isNotBlank() } ?: "main"
-    val autoCommitAllowed = autoCommitFeatureBranches &&
-        GitHubBranchGuard.checkCommitAllowed(activeBranch, effectiveBase) is GitHubBranchGuard.CheckResult.Allowed
+    val autoCommitAllowed: () -> Boolean = {
+        autoCommitFeatureBranches &&
+            GitHubBranchGuard.checkCommitAllowed(activeBranch, effectiveBase) is GitHubBranchGuard.CheckResult.Allowed
+    }
 
     return listOf(
         Tool(
@@ -434,7 +437,7 @@ fun createGitHubAgentTools(
         ),
         Tool(
             name = "github_commit_and_push",
-            description = if (autoCommitAllowed) {
+            description = if (autoCommitAllowed()) {
                 "Commit and push ALL locally staged changes atomically to the active non-protected feature branch '$activeBranch' (Auto-Commit enabled). Still blocked on main/master/default/protected branches and blocked if secrets are detected."
             } else {
                 "Commit and push ALL locally staged changes atomically to the active non-protected branch. Requires explicit user approval. Blocked on main/master/default/protected branches and blocked if secrets are detected."
@@ -449,7 +452,7 @@ fun createGitHubAgentTools(
             },
             // Safe Diff default requires approval; Auto-Commit bypasses approval ONLY on non-protected feature branches.
             // Protected branch & secret scan hard-blocks still run unconditionally inside commitChangesAtomic.
-            needsApproval = { !autoCommitAllowed },
+            needsApproval = { !autoCommitAllowed() },
             execute = { input ->
                 val message = input.jsonObject.reqString("message")
                 val changes = stagingStore.getChanges(cid, repoRef.fullName, activeBranch)
@@ -471,7 +474,7 @@ fun createGitHubAgentTools(
                         put("file_count", result.fileCount)
                         put("message", result.message)
                         put("url", result.htmlUrl)
-                        put("auto_commit", autoCommitAllowed)
+                        put("auto_commit", autoCommitAllowed())
                     }.toString()
                 )
             },
@@ -718,7 +721,7 @@ fun createGitHubAgentTools(
                     },
                 )
             },
-            needsApproval = { !autoCommitAllowed },
+            needsApproval = { !autoCommitAllowed() },
             execute = { input ->
                 val params = input.jsonObject
                 val rerunId = params.optLong("rerun_run_id")
@@ -745,6 +748,80 @@ fun createGitHubAgentTools(
                         }.toString()
                     )
                 }
+            },
+        ),
+        Tool(
+            name = "github_merge_pr",
+            description = "Merge an open Pull Request into the base branch. ALWAYS requires explicit user approval. Optionally deletes the head branch after merge (skips protected/default branches).",
+            parameters = {
+                InputSchema.Obj(
+                    properties = buildJsonObject {
+                        putInt("pr_number", "The open Pull Request number to merge.")
+                        putString("method", "Merge method: 'merge', 'squash', or 'rebase'. Defaults to 'squash'.")
+                        putBool("delete_branch", "Delete the PR head branch after merge. Defaults to true.")
+                    },
+                    required = listOf("pr_number"),
+                )
+            },
+            // Hard invariant: merging a PR ALWAYS requires explicit user approval even if Auto-Commit is enabled.
+            needsApproval = { true },
+            execute = { input ->
+                val params = input.jsonObject
+                val prNumber = params.optInt("pr_number")
+                    ?: error("pr_number is required")
+                val method = params.optString("method")?.takeIf { it.isNotBlank() } ?: "squash"
+                val deleteBranch = params.optBool("delete_branch") ?: true
+                val result = gitHubClient.mergePullRequest(
+                    config = gitHubConfig,
+                    repo = repoRef,
+                    prNumber = prNumber,
+                    method = method,
+                    deleteBranch = deleteBranch,
+                )
+                textPart(
+                    buildJsonObject {
+                        put("status", "merged")
+                        put("pr_number", result.prNumber)
+                        put("method", result.method)
+                        put("sha", result.sha)
+                        put("head", result.headBranch)
+                        put("base", result.baseBranch)
+                        put("branch_deleted", result.branchDeleted)
+                        result.branchDeleteNote?.let { put("branch_delete_note", it) }
+                        put("message", result.message)
+                    }.toString()
+                )
+            },
+        ),
+        Tool(
+            name = "github_switch_branch",
+            description = "Switch the active working branch of this chat session to an existing remote branch. Staged local edits carry over automatically. Branch protection is checked at commit time.",
+            parameters = {
+                InputSchema.Obj(
+                    properties = buildJsonObject {
+                        putString("branch_name", "Target branch name (must already exist on remote).")
+                    },
+                    required = listOf("branch_name"),
+                )
+            },
+            needsApproval = { false },
+            execute = { input ->
+                val targetName = input.jsonObject.reqString("branch_name").trim()
+                val verified = gitHubClient.getBranch(gitHubConfig, repoRef, targetName)
+                val previous = activeBranch
+                val carriedOver = stagingStore.carryOver(cid, repoRef.fullName, previous, verified.name)
+                activeBranch = verified.name
+                onSwitchBranch?.invoke(verified.name)
+                textPart(
+                    buildJsonObject {
+                        put("status", "switched")
+                        put("repo", repoRef.fullName)
+                        put("previous_branch", previous)
+                        put("active_branch", verified.name)
+                        put("sha", verified.sha.take(7))
+                        put("carried_over_staged_files", carriedOver)
+                    }.toString()
+                )
             },
         ),
     )

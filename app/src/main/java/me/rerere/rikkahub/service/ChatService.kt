@@ -735,7 +735,25 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation)
+            val turn = requestFactory.createContext(
+                settings = settings,
+                conversation = conversation,
+                onSwitchGitHubBranch = { repo, newBranch, baseBranch ->
+                    updateGitHubTarget(conversationId, repo, newBranch, baseBranch, agentEnabled = true)
+                    settingsStore.update { current ->
+                        if (current.gitHubConfig.activeRepo.equals(repo, ignoreCase = true)) {
+                            current.copy(
+                                gitHubConfig = current.gitHubConfig.copy(
+                                    activeBranch = newBranch,
+                                    activeBaseBranch = baseBranch.ifBlank { current.gitHubConfig.activeBaseBranch },
+                                )
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                },
+            )
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {

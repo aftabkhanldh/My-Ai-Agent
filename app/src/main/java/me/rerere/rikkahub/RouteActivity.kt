@@ -18,6 +18,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,8 +41,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +71,7 @@ import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import me.rerere.ui.toast.Toaster
 import me.rerere.ui.toast.rememberToasterState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -80,6 +84,7 @@ import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.nav.RuakBottomBar
 import me.rerere.rikkahub.ui.components.nav.RuakTab
+import me.rerere.rikkahub.ui.components.ui.RuakSplashOverlay
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -93,6 +98,7 @@ import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.rememberCustomAsrState
 import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
 import me.rerere.rikkahub.ui.pages.agents.AgentsPage
+import me.rerere.rikkahub.ui.pages.antigravity.AntigravityPersistentTabHost
 import me.rerere.rikkahub.ui.pages.assistant.AssistantPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantBasicPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDetailPage
@@ -366,12 +372,30 @@ class RouteActivity : ComponentActivity() {
                 val activeRuakTab = when (currentScreen) {
                     is Screen.Chat, Screen.Home -> RuakTab.CHAT
                     Screen.GitHubHub -> RuakTab.GITHUB
+                    Screen.Antigravity -> RuakTab.ANTIGRAVITY
                     Screen.Agents -> RuakTab.AGENTS
                     Screen.Setting -> RuakTab.SETTINGS
                     else -> null
                 }
                 val showBottomBar = activeRuakTab != null && !imeVisible
 
+                var showSplash by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) {
+                    delay(1150L)
+                    while (DatabaseMigrationTracker.state.value is MigrationState.Migrating) {
+                        delay(150L)
+                    }
+                    showSplash = false
+                }
+
+                var everOpenedAntigravity by remember { mutableStateOf(false) }
+                LaunchedEffect(currentScreen) {
+                    if (currentScreen == Screen.Antigravity) {
+                        everOpenedAntigravity = true
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -387,6 +411,12 @@ class RouteActivity : ComponentActivity() {
                                 else Modifier
                             )
                     ) {
+                        if (everOpenedAntigravity) {
+                            AntigravityPersistentTabHost(
+                                visible = currentScreen == Screen.Antigravity,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                         NavDisplay(
                             backStack = backStack,
                             entryDecorators = listOf(
@@ -699,19 +729,15 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.Stats> {
                                 StatsPage()
                             }
+
+                            entry<Screen.Antigravity> {
+                                // Actual WebView is rendered by AntigravityPersistentTabHost above NavDisplay
+                                // so switching tabs never destroys DOM state, cookies, or scroll position.
+                                Box(modifier = Modifier.fillMaxSize())
+                            }
                         }
                     )
                     TTSController(modifier = Modifier.matchParentSize())
-                    if (BuildConfig.DEBUG) {
-                        Text(
-                            text = "[DEBUG]",
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                        )
-                    }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = migrationState is MigrationState.Migrating,
                         enter = fadeIn(),
@@ -765,6 +791,7 @@ class RouteActivity : ComponentActivity() {
                                     when (tab) {
                                         RuakTab.CHAT -> Unit
                                         RuakTab.GITHUB -> backStack.add(Screen.GitHubHub)
+                                        RuakTab.ANTIGRAVITY -> backStack.add(Screen.Antigravity)
                                         RuakTab.AGENTS -> backStack.add(Screen.Agents)
                                         RuakTab.SETTINGS -> backStack.add(Screen.Setting)
                                     }
@@ -772,6 +799,15 @@ class RouteActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showSplash,
+                    enter = fadeIn(tween(0)),
+                    exit = fadeOut(tween(380)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    RuakSplashOverlay()
+                }
                 }
             }
         }
@@ -916,6 +952,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object GitHubHub : Screen
+
+    @Serializable
+    data object Antigravity : Screen
 
     @Serializable
     data object Agents : Screen

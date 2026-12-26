@@ -137,6 +137,31 @@ class GitHubStagingStore {
         flowFor(bucketKey(conversationId, repoFullName, branch)).value = emptyList()
     }
 
+    /**
+     * Moves all staged local edits from [fromBranch] to [toBranch] so switching branches
+     * preserves uncommitted work. Returns the number of staged files carried over.
+     */
+    fun carryOver(
+        conversationId: String,
+        repoFullName: String,
+        fromBranch: String,
+        toBranch: String,
+    ): Int {
+        if (fromBranch == toBranch) {
+            return getChanges(conversationId, repoFullName, toBranch).size
+        }
+        val sourceFlow = flowFor(bucketKey(conversationId, repoFullName, fromBranch))
+        val sourceChanges = sourceFlow.value
+        if (sourceChanges.isEmpty()) return 0
+        val targetFlow = flowFor(bucketKey(conversationId, repoFullName, toBranch))
+        targetFlow.update { existing ->
+            val sourcePaths = sourceChanges.mapTo(HashSet()) { it.path }
+            (existing.filterNot { it.path in sourcePaths } + sourceChanges).sortedBy { it.path }
+        }
+        sourceFlow.value = emptyList()
+        return sourceChanges.size
+    }
+
     fun totalStats(changes: List<GitHubStagedChange>): DiffStats = DiffStats(
         additions = changes.sumOf { it.additions },
         deletions = changes.sumOf { it.deletions },

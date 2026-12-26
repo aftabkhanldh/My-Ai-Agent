@@ -154,6 +154,18 @@ data class GitHubPullRequest(
     val updatedAt: String,
 )
 
+data class GitHubMergePrResult(
+    val prNumber: Int,
+    val merged: Boolean,
+    val sha: String,
+    val message: String,
+    val method: String,
+    val headBranch: String,
+    val baseBranch: String,
+    val branchDeleted: Boolean,
+    val branchDeleteNote: String? = null,
+)
+
 data class GitHubCommitResult(
     val commitSha: String,
     val treeSha: String,
