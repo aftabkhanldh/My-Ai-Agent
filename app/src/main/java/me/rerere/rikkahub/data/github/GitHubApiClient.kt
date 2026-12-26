@@ -499,6 +499,91 @@ class GitHubApiClient(
         parsePullRequest(json.parseToJsonElement(body).jsonObject)
     }
 
+    suspend fun getBranch(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        branchName: String,
+    ): GitHubBranch = withContext(Dispatchers.IO) {
+        val cleanBranch = branchName.trim()
+        require(cleanBranch.isNotEmpty()) { "Branch name cannot be empty" }
+        val body = executeGet(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/branches/${encPath(cleanBranch)}",
+        )
+        val obj = json.parseToJsonElement(body).jsonObject
+        GitHubBranch(
+            name = obj.string("name").ifBlank { cleanBranch },
+            sha = obj["commit"]?.jsonObject?.string("sha").orEmpty(),
+            isProtected = obj.boolean("protected"),
+        )
+    }
+
+    suspend fun mergePullRequest(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        prNumber: Int,
+        method: String = "squash",
+        deleteBranch: Boolean = true,
+    ): GitHubMergePrResult = withContext(Dispatchers.IO) {
+        require(prNumber > 0) { "pr_number must be positive" }
+        val cleanMethod = method.trim().lowercase().ifBlank { "squash" }
+        require(cleanMethod in ALLOWED_MERGE_METHODS) {
+            "Invalid merge method '$method'. Use 'merge', 'squash', or 'rebase'."
+        }
+        val pr = getPullRequest(config, repo, prNumber)
+        if (!pr.state.equals("open", ignoreCase = true)) {
+            error("PR #$prNumber is not open (state: ${pr.state}).")
+        }
+        val payload = buildJsonObject {
+            put("merge_method", cleanMethod)
+        }
+        val mergeResp = executePut(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/pulls/$prNumber/merge",
+            bodyJson = payload.toString(),
+        )
+        val obj = json.parseToJsonElement(mergeResp).jsonObject
+        val merged = obj.boolean("merged")
+        val sha = obj.string("sha")
+        val msg = obj.string("message").ifBlank {
+            if (merged) "Pull request merged" else "Pull request could not be merged"
+        }
+        if (!merged) {
+            error("PR #$prNumber merge failed: $msg")
+        }
+
+        var branchDeleted = false
+        var deleteNote: String? = null
+        if (deleteBranch && pr.headRef.isNotBlank()) {
+            val defaultBranch = runCatching { getRepoDefaultBranch(config, repo) }.getOrNull()
+            if (GitHubBranchGuard.isProtectedBranch(pr.headRef, defaultBranch)) {
+                deleteNote = "Skipped deleting protected/default branch '${pr.headRef}'."
+            } else {
+                runCatching {
+                    executeDelete(
+                        config = config,
+                        path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/git/refs/heads/${encPath(pr.headRef)}",
+                    )
+                }.onSuccess {
+                    branchDeleted = true
+                }.onFailure { err ->
+                    deleteNote = "PR merged, but failed to delete branch '${pr.headRef}': ${err.message}"
+                }
+            }
+        }
+        GitHubMergePrResult(
+            prNumber = prNumber,
+            merged = true,
+            sha = sha,
+            message = msg,
+            method = cleanMethod,
+            headBranch = pr.headRef,
+            baseBranch = pr.baseRef,
+            branchDeleted = branchDeleted,
+            branchDeleteNote = deleteNote,
+        )
+    }
+
     suspend fun listWorkflowRuns(
         config: GitHubConfig,
         repo: GitHubRepoRef,
@@ -710,6 +795,22 @@ class GitHubApiClient(
         return executeText(request)
     }
 
+    private fun executePut(config: GitHubConfig, path: String, bodyJson: String): String {
+        val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
+            .newBuilder()
+            .put(bodyJson.toRequestBody(jsonMediaType))
+            .build()
+        return executeText(request)
+    }
+
+    private fun executeDelete(config: GitHubConfig, path: String): String {
+        val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
+            .newBuilder()
+            .delete()
+            .build()
+        return executeText(request)
+    }
+
     private fun executeText(request: Request): String {
         okHttpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
@@ -872,6 +973,7 @@ class GitHubApiClient(
 
     companion object {
         private val REPO_NAME_REGEX = Regex("^[A-Za-z0-9._-]+$")
+        private val ALLOWED_MERGE_METHODS = setOf("merge", "squash", "rebase")
         private const val MAX_BLOB_FETCH_BYTES = 2 * 1024 * 1024L
         private const val MAX_TEXT_FILE_BYTES = 512 * 1024
         private const val MAX_LOG_ZIP_BYTES = 12 * 1024 * 1024

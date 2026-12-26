@@ -101,7 +101,11 @@ class ChatRequestFactory(
     )
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
-    suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
+    suspend fun createContext(
+        settings: Settings,
+        conversation: Conversation,
+        onSwitchGitHubBranch: (suspend (repo: String, branch: String, baseBranch: String) -> Unit)? = null,
+    ): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
         val model = settings.getChatModelOf(conversation)
@@ -129,6 +133,17 @@ class ChatRequestFactory(
         } else {
             ghConfig.isConnected && !effectiveGithubRepo.isNullOrBlank()
         }
+        val switchCallback: (suspend (String) -> Unit)? = if (onSwitchGitHubBranch != null && !effectiveGithubRepo.isNullOrBlank()) {
+            { newBranch ->
+                onSwitchGitHubBranch(
+                    effectiveGithubRepo,
+                    newBranch,
+                    effectiveGithubBase?.ifBlank { "main" } ?: "main",
+                )
+            }
+        } else {
+            null
+        }
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -149,6 +164,7 @@ class ChatRequestFactory(
                 githubBaseBranch = effectiveGithubBase,
                 githubAgentEnabled = effectiveGithubEnabled,
                 githubAutoCommit = ghConfig.autoCommitFeatureBranches,
+                onSwitchGitHubBranch = switchCallback,
             ),
         )
     }
