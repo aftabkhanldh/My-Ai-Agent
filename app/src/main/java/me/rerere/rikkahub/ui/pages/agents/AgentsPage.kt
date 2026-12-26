@@ -32,13 +32,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -99,6 +100,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.github.GitHubCodespaceQuickSheet
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
@@ -116,6 +118,22 @@ private enum class AgentSection(
     CODEX("Codex", "codex", HugeIcons.AiMagic),
 }
 
+private enum class AgentProviderMode(val label: String) {
+    CUSTOM("Custom API (Default)"),
+    BEDROCK("AWS Bedrock"),
+}
+
+private enum class ClaudePreset(val label: String, val baseUrl: String, val model: String, val secretName: String) {
+    XKIRO("xKiro", "https://api.xkiro.com", "qwen/qwen3.8-max:free", "XKIRO_API_KEY"),
+    CUSTOM("Custom", "", "", "CUSTOM_ANTHROPIC_API_KEY"),
+}
+
+private enum class CodexPreset(val label: String, val baseUrl: String, val model: String, val envKey: String) {
+    XKIRO("xKiro", "https://api.xkiro.com/v1", "qwen/qwen3.8-max:free", "XKIRO_API_KEY"),
+    FREEMODEL("FreeModel", "https://api.freemodel.dev/v1", "GPT-6.2 Astra", "CUSTOM_OPENAI_API_KEY"),
+    CUSTOM("Custom", "", "", "CUSTOM_OPENAI_API_KEY"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AgentsPage() {
@@ -127,6 +145,8 @@ fun AgentsPage() {
     val codespacesClient: CodespacesApiClient = koinInject()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val config = settings.gitHubConfig
+    val activeRepo = config.activeRepo.takeIf { it.isNotBlank() }
+    val activeBranch = config.activeBranch.takeIf { it.isNotBlank() } ?: config.activeBaseBranch.ifBlank { "main" }
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -137,6 +157,7 @@ fun AgentsPage() {
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
+    var showQuickCodespaceSheet by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<CodespaceInfo?>(null) }
     var showSshExplanation by rememberSaveable { mutableStateOf(false) }
     var agyOAuthUrl by rememberSaveable { mutableStateOf("") }
@@ -162,7 +183,6 @@ fun AgentsPage() {
         }
     }
 
-    // Poll automatically while any Codespace is Starting/Provisioning/Stopping.
     LaunchedEffect(codespaces, config.isConnected) {
         if (config.isConnected && codespaces.any { it.isTransitioning }) {
             delay(5000L)
@@ -197,6 +217,59 @@ fun AgentsPage() {
             contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item("open_in_codespace_banner") {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            HugeIcons.CloudServer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "All 3 Agents Pre-Installed",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            )
+                            Text(
+                                text = if (activeRepo != null) {
+                                    "Active repo: $activeRepo ($activeBranch)"
+                                } else {
+                                    "ruak-agy · ruak-claude · ruak-codex ready in devcontainer"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (!config.isConnected) {
+                                    navController.navigate(Screen.SettingGitHub)
+                                } else if (activeRepo != null) {
+                                    showQuickCodespaceSheet = true
+                                } else {
+                                    showCreateSheet = true
+                                }
+                            },
+                        ) {
+                            Text(if (!config.isConnected) "Sign In" else "Open Codespace")
+                        }
+                    }
+                }
+            }
+
             item("agent_tabs") {
                 AgentSectionTabs(
                     selected = selectedSection,
@@ -232,22 +305,37 @@ fun AgentsPage() {
                                     context.openUrl(trimmed)
                                 }
                             },
+                            onOpenCodespace = {
+                                if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
+                                else if (activeRepo != null) showQuickCodespaceSheet = true
+                                else showCreateSheet = true
+                            },
                             onCopy = { label, text ->
                                 context.writeClipboardText(text)
                                 toaster.show("Copied $label", type = ToastType.Success)
                             },
                         )
 
-                        AgentSection.CLAUDE -> ClaudeBedrockSectionCard(
+                        AgentSection.CLAUDE -> ClaudeSectionCard(
                             onOpenSecretsPage = { context.openUrl("https://github.com/settings/codespaces") },
+                            onOpenCodespace = {
+                                if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
+                                else if (activeRepo != null) showQuickCodespaceSheet = true
+                                else showCreateSheet = true
+                            },
                             onCopy = { label, text ->
                                 context.writeClipboardText(text)
                                 toaster.show("Copied $label", type = ToastType.Success)
                             },
                         )
 
-                        AgentSection.CODEX -> CodexBedrockSectionCard(
+                        AgentSection.CODEX -> CodexSectionCard(
                             onOpenSecretsPage = { context.openUrl("https://github.com/settings/codespaces") },
+                            onOpenCodespace = {
+                                if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
+                                else if (activeRepo != null) showQuickCodespaceSheet = true
+                                else showCreateSheet = true
+                            },
                             onCopy = { label, text ->
                                 context.writeClipboardText(text)
                                 toaster.show("Copied $label", type = ToastType.Success)
@@ -263,12 +351,12 @@ fun AgentsPage() {
                         formItem {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "Connect your GitHub account to create, start, and stop private cloud Codespaces for agy, Claude Code, and Codex.",
+                                    text = "Sign in with GitHub to create, start, and stop private cloud Codespaces for agy, Claude Code, and Codex.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "Required PAT permission: classic 'codespace' scope, or fine-grained 'Codespaces: Read & write' + 'Contents: Read'.",
+                                    text = "Required scopes: repo, codespace, workflow, read:user (automatic with OAuth Device Flow).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -276,9 +364,9 @@ fun AgentsPage() {
                                     onClick = { navController.navigate(Screen.SettingGitHub) },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Icon(HugeIcons.Key01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                                    Icon(HugeIcons.Login03, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                                    Text("Connect GitHub PAT")
+                                    Text("Sign in with GitHub")
                                 }
                             }
                         }
@@ -321,7 +409,7 @@ fun AgentsPage() {
                             formItem {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
-                                        text = "No Codespaces yet. Create one from a repo containing .devcontainer/devcontainer.json.",
+                                        text = "No Codespaces yet. Create a 2-core free-tier cloud VM for your active repository.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -360,16 +448,14 @@ fun AgentsPage() {
                                                 codespacesClient.stopCodespace(config, cs.name)
                                                     .onSuccess { updated ->
                                                         codespaces = codespaces.map { if (it.name == updated.name) updated else it }
-                                                        toaster.show("Stopping ${cs.displayName}…", type = ToastType.Info)
+                                                        toaster.show("Stopping ${cs.displayName} to save free hours…", type = ToastType.Info)
                                                     }
                                                     .onFailure { err -> errorMessage = err.message }
                                                 actionBusyName = null
                                             }
                                         },
                                         onOpenWeb = {
-                                            if (cs.webUrl.isNotBlank()) {
-                                                context.openUrl(cs.webUrl)
-                                            }
+                                            if (cs.webUrl.isNotBlank()) context.openUrl(cs.webUrl)
                                         },
                                         onOpenPrivateTerminal = {
                                             val url = cs.privateWebTerminalUrl()
@@ -419,7 +505,7 @@ fun AgentsPage() {
                         supportingContent = {
                             Text(
                                 if (showSshExplanation) {
-                                    "GitHub Codespaces has no raw TCP port 22 exposed to the internet; `gh codespace ssh` connects via GitHub's encrypted Dev Tunnels WebSocket relay. On Android, keep ports PRIVATE and open either Codespaces Web or the private ttyd port (7681) in Chrome Custom Tab (GitHub login cookie authenticates it), or connect your own SSH server above."
+                                    "GitHub Codespaces has no raw TCP port 22 exposed to the internet; `gh codespace ssh` uses GitHub's encrypted Dev Tunnels WebSocket relay. On Android, keep ports PRIVATE and open Codespaces Web or the private ttyd port (7681) in Chrome Custom Tab (your GitHub session authenticates it), or connect your own SSH server above."
                                 } else {
                                     "Tap to see official GitHub Docs details & private port security model"
                                 }
@@ -431,6 +517,21 @@ fun AgentsPage() {
         }
     }
 
+    if (showQuickCodespaceSheet && activeRepo != null) {
+        GitHubCodespaceQuickSheet(
+            repoFullName = activeRepo,
+            branch = activeBranch,
+            gitHubConfig = config,
+            gitHubClient = gitHubClient,
+            codespacesClient = codespacesClient,
+            onOpenGitHubSettings = {
+                showQuickCodespaceSheet = false
+                navController.navigate(Screen.SettingGitHub)
+            },
+            onDismiss = { showQuickCodespaceSheet = false },
+        )
+    }
+
     if (showCreateSheet) {
         CreateCodespaceSheet(
             config = config,
@@ -439,6 +540,7 @@ fun AgentsPage() {
             onCreated = { created ->
                 showCreateSheet = false
                 codespaces = listOf(created) + codespaces.filterNot { it.name == created.name }
+                if (created.webUrl.isNotBlank()) context.openUrl(created.webUrl)
                 toaster.show("Codespace created (${created.state})", type = ToastType.Success)
             },
             onDismiss = { showCreateSheet = false },
@@ -532,18 +634,39 @@ private fun AgentSectionTabs(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProviderModeToggleRow(
+    selected: AgentProviderMode,
+    onSelect: (AgentProviderMode) -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        AgentProviderMode.entries.forEach { mode ->
+            FilterChip(
+                selected = selected == mode,
+                onClick = { onSelect(mode) },
+                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+            )
+        }
+    }
+}
+
 @Composable
 private fun AntigravitySectionCard(
     oauthUrl: String,
     onOAuthUrlChange: (String) -> Unit,
     onOpenOAuthUrl: (String) -> Unit,
+    onOpenCodespace: () -> Unit,
     onCopy: (label: String, text: String) -> Unit,
 ) {
-    CardGroup(title = { Text("Google Antigravity CLI (agy)") }) {
+    CardGroup(title = { Text("Google Antigravity CLI (ruak-agy)") }) {
         formItem {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Official remote Google Sign-In flow: start `ruak-agy` in your Codespace terminal. When it prints an authorization URL, paste it below to open it securely in Chrome Custom Tab, then paste the returned code back into the terminal.",
+                    text = "Pre-installed by default in `.devcontainer`. Start `ruak-agy` in your Codespace terminal, paste the printed Google sign-in URL below to open in Chrome Custom Tab, then paste the returned code back.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -568,15 +691,15 @@ private fun AntigravitySectionCard(
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         Text("Open Sign-In")
                     }
-                    FilledTonalButton(onClick = { onCopy("agy launch", "ruak-agy") }) {
-                        Icon(HugeIcons.Copy01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    FilledTonalButton(onClick = onOpenCodespace) {
+                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("ruak-agy")
+                        Text("Codespace")
                     }
                 }
                 CommandSnippetRow(
-                    label = "Install (auto in devcontainer)",
-                    command = "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+                    label = "Launch command (pre-installed)",
+                    command = "ruak-agy",
                     onCopy = onCopy,
                 )
                 CommandSnippetRow(
@@ -589,27 +712,100 @@ private fun AntigravitySectionCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ClaudeBedrockSectionCard(
+private fun ClaudeSectionCard(
     onOpenSecretsPage: () -> Unit,
+    onOpenCodespace: () -> Unit,
     onCopy: (label: String, text: String) -> Unit,
 ) {
-    CardGroup(title = { Text("Claude Code · Amazon Bedrock") }) {
+    var mode by rememberSaveable { mutableStateOf(AgentProviderMode.CUSTOM) }
+    var preset by rememberSaveable { mutableStateOf(ClaudePreset.XKIRO) }
+    var customBaseUrl by rememberSaveable { mutableStateOf(ClaudePreset.XKIRO.baseUrl) }
+    var customModel by rememberSaveable { mutableStateOf(ClaudePreset.XKIRO.model) }
+
+    val secretsText = when (mode) {
+        AgentProviderMode.CUSTOM -> {
+            val base = if (preset == ClaudePreset.XKIRO) ClaudePreset.XKIRO.baseUrl else customBaseUrl.ifBlank { "https://your-gateway.example" }
+            val model = if (preset == ClaudePreset.XKIRO) ClaudePreset.XKIRO.model else customModel.ifBlank { "your-model-id" }
+            buildString {
+                appendLine("${preset.secretName}=<your-api-key>")
+                appendLine("CUSTOM_ANTHROPIC_BASE_URL=$base")
+                append("CUSTOM_CLAUDE_MODEL=$model")
+            }
+        }
+        AgentProviderMode.BEDROCK -> """
+            AWS_BEARER_TOKEN_BEDROCK=<key>
+            AWS_REGION=us-east-1
+            # Optional:
+            ANTHROPIC_MODEL=us.anthropic.claude-sonnet-4-6
+        """.trimIndent()
+    }
+    val launchCmd = if (mode == AgentProviderMode.CUSTOM) "ruak-claude --custom" else "ruak-claude --bedrock"
+
+    CardGroup(title = { Text("Claude Code (ruak-claude)") }) {
         formItem {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Uses your Amazon Bedrock API key stored ONLY in GitHub Codespaces Secrets (never in this app, repo, or logs).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                ProviderModeToggleRow(selected = mode, onSelect = { mode = it })
+
+                if (mode == AgentProviderMode.CUSTOM) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ClaudePreset.entries.forEach { p ->
+                            FilterChip(
+                                selected = preset == p,
+                                onClick = {
+                                    preset = p
+                                    if (p != ClaudePreset.CUSTOM) {
+                                        customBaseUrl = p.baseUrl
+                                        customModel = p.model
+                                    }
+                                },
+                                label = { Text(p.label, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    if (preset == ClaudePreset.CUSTOM) {
+                        OutlinedTextField(
+                            value = customBaseUrl,
+                            onValueChange = { customBaseUrl = it },
+                            label = { Text("Anthropic Base URL") },
+                            placeholder = { Text("https://api.xkiro.com") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = customModel,
+                            onValueChange = { customModel = it },
+                            label = { Text("Model ID") },
+                            placeholder = { Text("qwen/qwen3.8-max:free") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        text = "`ruak-claude --custom` unsets Bedrock variables, exports ANTHROPIC_BASE_URL / AUTH_TOKEN / API_KEY / MODEL from Codespaces Secrets, and starts `claude`.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "Uses your Amazon Bedrock API key stored ONLY in GitHub Codespaces Secrets (never in this app, repo, or logs).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
                 CommandSnippetRow(
                     label = "Required Codespaces Secrets",
-                    command = "AWS_BEARER_TOKEN_BEDROCK=<key>\nAWS_REGION=us-east-1\n# Optional:\nANTHROPIC_MODEL=us.anthropic.claude-sonnet-4-6",
+                    command = secretsText,
                     onCopy = onCopy,
                 )
                 CommandSnippetRow(
-                    label = "Launch command",
-                    command = "ruak-claude",
+                    label = "Launch command (auto-detects or force flag)",
+                    command = launchCmd,
                     onCopy = onCopy,
                 )
                 Row(
@@ -624,12 +820,10 @@ private fun ClaudeBedrockSectionCard(
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         Text("Codespaces Secrets")
                     }
-                    FilledTonalButton(
-                        onClick = { onCopy("Claude Bedrock cmd", "ruak-claude") },
-                    ) {
-                        Icon(HugeIcons.Copy01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    FilledTonalButton(onClick = onOpenCodespace) {
+                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Copy")
+                        Text("Codespace")
                     }
                 }
             }
@@ -637,33 +831,121 @@ private fun ClaudeBedrockSectionCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CodexBedrockSectionCard(
+private fun CodexSectionCard(
     onOpenSecretsPage: () -> Unit,
+    onOpenCodespace: () -> Unit,
     onCopy: (label: String, text: String) -> Unit,
 ) {
-    val configSnippet = """
-        model_provider = "amazon-bedrock-runtime"
-        model = "global.openai.gpt-6-sol"
-        web_search = "disabled"
-    """.trimIndent()
+    var mode by rememberSaveable { mutableStateOf(AgentProviderMode.CUSTOM) }
+    var preset by rememberSaveable { mutableStateOf(CodexPreset.XKIRO) }
+    var customBaseUrl by rememberSaveable { mutableStateOf(CodexPreset.XKIRO.baseUrl) }
+    var customModel by rememberSaveable { mutableStateOf(CodexPreset.XKIRO.model) }
 
-    CardGroup(title = { Text("Codex CLI · Amazon Bedrock Runtime") }) {
+    val effectiveBase = when (preset) {
+        CodexPreset.CUSTOM -> customBaseUrl.trim().ifBlank { "https://your-gateway.example/v1" }
+        else -> customBaseUrl.trim().ifBlank { preset.baseUrl }
+    }
+    val effectiveModel = when (preset) {
+        CodexPreset.CUSTOM -> customModel.trim().ifBlank { "your-model-id" }
+        else -> customModel.trim().ifBlank { preset.model }
+    }
+
+    val configSnippet = when (mode) {
+        AgentProviderMode.CUSTOM -> """
+            model_provider = "custom"
+            model = "$effectiveModel"
+            web_search = "disabled"
+
+            [model_providers.custom]
+            name = "${preset.label}"
+            base_url = "$effectiveBase"
+            env_key = "${preset.envKey}"
+            wire_api = "chat"
+        """.trimIndent()
+        AgentProviderMode.BEDROCK -> """
+            model_provider = "amazon-bedrock-runtime"
+            model = "global.openai.gpt-6-sol"
+            web_search = "disabled"
+        """.trimIndent()
+    }
+    val secretsSnippet = when (mode) {
+        AgentProviderMode.CUSTOM -> buildString {
+            appendLine("${preset.envKey}=<your-api-key>")
+            appendLine("CUSTOM_OPENAI_BASE_URL=$effectiveBase")
+            append("CUSTOM_CODEX_MODEL=$effectiveModel")
+        }
+        AgentProviderMode.BEDROCK -> """
+            AWS_BEARER_TOKEN_BEDROCK=<key>
+            AWS_REGION=us-east-1
+        """.trimIndent()
+    }
+    val launchCmd = if (mode == AgentProviderMode.CUSTOM) "ruak-codex --custom" else "ruak-codex --bedrock"
+
+    CardGroup(title = { Text("Codex CLI (ruak-codex)") }) {
         formItem {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Uses OpenAI Codex's built-in `amazon-bedrock-runtime` provider with `AWS_BEARER_TOKEN_BEDROCK` + `AWS_REGION` from Codespaces Secrets. Supported OpenAI models include global.openai.gpt-6-sol, global.openai.gpt-6-luna, global.openai.gpt-6-astra, or us.openai.gpt-6-sol (check Region availability in AWS Bedrock).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ProviderModeToggleRow(selected = mode, onSelect = { mode = it })
+
+                if (mode == AgentProviderMode.CUSTOM) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        CodexPreset.entries.forEach { p ->
+                            FilterChip(
+                                selected = preset == p,
+                                onClick = {
+                                    preset = p
+                                    if (p != CodexPreset.CUSTOM) {
+                                        customBaseUrl = p.baseUrl
+                                        customModel = p.model
+                                    }
+                                },
+                                label = { Text(p.label, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    if (preset == CodexPreset.FREEMODEL || preset == CodexPreset.CUSTOM) {
+                        OutlinedTextField(
+                            value = customBaseUrl,
+                            onValueChange = { customBaseUrl = it },
+                            label = { Text("OpenAI-Compatible Base URL") },
+                            placeholder = { Text("https://api.xkiro.com/v1") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = customModel,
+                            onValueChange = { customModel = it },
+                            label = { Text("Model ID") },
+                            placeholder = { Text("qwen/qwen3.8-max:free") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Uses OpenAI Codex's built-in `amazon-bedrock-runtime` provider with `AWS_BEARER_TOKEN_BEDROCK` + `AWS_REGION` from Codespaces Secrets.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                CommandSnippetRow(
+                    label = "Codespaces Secrets",
+                    command = secretsSnippet,
+                    onCopy = onCopy,
                 )
                 CommandSnippetRow(
-                    label = "~/.codex/config.toml",
+                    label = "~/.codex/config.toml (auto-written by ruak-codex)",
                     command = configSnippet,
                     onCopy = onCopy,
                 )
                 CommandSnippetRow(
                     label = "Launch command",
-                    command = "ruak-codex",
+                    command = launchCmd,
                     onCopy = onCopy,
                 )
                 Row(
@@ -678,12 +960,10 @@ private fun CodexBedrockSectionCard(
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         Text("Codespaces Secrets")
                     }
-                    FilledTonalButton(
-                        onClick = { onCopy("Codex config", configSnippet) },
-                    ) {
-                        Icon(HugeIcons.Copy01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    FilledTonalButton(onClick = onOpenCodespace) {
+                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Config")
+                        Text("Codespace")
                     }
                 }
             }
@@ -861,10 +1141,16 @@ private fun CreateCodespaceSheet(
         runCatching { gitHubClient.listRepos(config, page = 1, perPage = 100) }
             .onSuccess { list ->
                 repos = list
-                val preferred = list.firstOrNull { it.fullName.equals("aftabkhanldh/My-Ai-Agent", ignoreCase = true) }
+                val preferred = config.activeRepo.takeIf { it.isNotBlank() }?.let { active ->
+                    list.firstOrNull { it.fullName.equals(active, ignoreCase = true) }
+                } ?: list.firstOrNull { it.fullName.equals("aftabkhanldh/My-Ai-Agent", ignoreCase = true) }
                     ?: list.firstOrNull()
                 selectedRepo = preferred
-                branchInput = preferred?.defaultBranch.orEmpty()
+                branchInput = if (preferred != null && preferred.fullName.equals(config.activeRepo, ignoreCase = true) && config.activeBranch.isNotBlank()) {
+                    config.activeBranch
+                } else {
+                    preferred?.defaultBranch.orEmpty()
+                }
             }
             .onFailure { errorMsg = it.message ?: "Failed to load repos" }
         loadingRepos = false
@@ -877,7 +1163,7 @@ private fun CreateCodespaceSheet(
         codespacesClient.listMachines(config, repo.owner, repo.name, repo.defaultBranch)
             .onSuccess { list ->
                 machines = list
-                selectedMachine = list.minByOrNull { it.cpus }
+                selectedMachine = list.firstOrNull { it.cpus == 2 } ?: list.minByOrNull { it.cpus }
             }
     }
 
@@ -894,13 +1180,18 @@ private fun CreateCodespaceSheet(
         ) {
             Text("Create GitHub Codespace", style = MaterialTheme.typography.titleLargeEmphasized)
             Text(
-                text = "Uses .devcontainer/devcontainer.json if present (private ports only, 30-min idle timeout).",
+                text = "Uses .devcontainer/devcontainer.json if present (2-core default, private ports only, 30-min idle timeout).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             if (loadingRepos) {
-                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp))
                 }
             } else {
@@ -986,12 +1277,23 @@ private fun CreateCodespaceSheet(
                     scope.launch {
                         creating = true
                         errorMsg = null
+                        val targetBranch = branchInput.trim().ifBlank { repo.defaultBranch }
+                        val hasDevcontainer = runCatching {
+                            gitHubClient.readFile(
+                                config = config,
+                                repo = me.rerere.rikkahub.data.github.GitHubRepoRef(repo.owner, repo.name),
+                                branch = targetBranch,
+                                path = ".devcontainer/devcontainer.json",
+                            )
+                            true
+                        }.getOrDefault(false)
                         codespacesClient.createCodespace(
                             config = config,
                             owner = repo.owner,
                             repo = repo.name,
-                            branch = branchInput.trim().ifBlank { repo.defaultBranch },
+                            branch = targetBranch,
                             machine = selectedMachine?.name,
+                            devcontainerPath = if (hasDevcontainer) ".devcontainer/devcontainer.json" else null,
                         ).onSuccess { onCreated(it) }
                             .onFailure { errorMsg = it.message ?: "Failed to create Codespace" }
                         creating = false

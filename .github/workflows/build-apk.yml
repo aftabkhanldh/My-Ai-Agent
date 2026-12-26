@@ -105,6 +105,8 @@ jobs:
           ./gradlew test --stacktrace
 
       - name: Build signed Release APK
+        env:
+          GITHUB_OAUTH_CLIENT_ID: ${{ secrets.GITHUB_OAUTH_CLIENT_ID }}
         run: ./gradlew assembleGithubRelease --stacktrace
 
       - name: Stage and verify release assets

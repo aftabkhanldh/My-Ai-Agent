@@ -107,6 +107,28 @@ class ChatRequestFactory(
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        val ghConfig = settings.gitHubConfig
+        val hasChatRepo = !conversation.config?.githubRepo.isNullOrBlank()
+        val effectiveGithubRepo = if (hasChatRepo) {
+            conversation.config?.githubRepo
+        } else {
+            ghConfig.activeRepo.takeIf { ghConfig.isConnected && it.isNotBlank() }
+        }
+        val effectiveGithubBranch = if (hasChatRepo) {
+            conversation.config?.githubBranch
+        } else {
+            ghConfig.activeBranch.takeIf { it.isNotBlank() }
+        }
+        val effectiveGithubBase = if (hasChatRepo) {
+            conversation.config?.githubBaseBranch
+        } else {
+            ghConfig.activeBaseBranch.takeIf { it.isNotBlank() }
+        }
+        val effectiveGithubEnabled = if (hasChatRepo) {
+            conversation.config?.githubAgentEnabled ?: false
+        } else {
+            ghConfig.isConnected && !effectiveGithubRepo.isNullOrBlank()
+        }
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -122,10 +144,11 @@ class ChatRequestFactory(
                 model = model,
                 conversationId = conversation.id,
                 workspaceCwd = conversation.workspaceCwd,
-                githubRepo = conversation.config?.githubRepo,
-                githubBranch = conversation.config?.githubBranch,
-                githubBaseBranch = conversation.config?.githubBaseBranch,
-                githubAgentEnabled = conversation.config?.githubAgentEnabled ?: false,
+                githubRepo = effectiveGithubRepo,
+                githubBranch = effectiveGithubBranch,
+                githubBaseBranch = effectiveGithubBase,
+                githubAgentEnabled = effectiveGithubEnabled,
+                githubAutoCommit = ghConfig.autoCommitFeatureBranches,
             ),
         )
     }

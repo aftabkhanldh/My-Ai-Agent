@@ -60,6 +60,7 @@ class ChatToolFactory(
         githubBranch: String? = null,
         githubBaseBranch: String? = null,
         githubAgentEnabled: Boolean = false,
+        githubAutoCommit: Boolean = false,
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
@@ -85,6 +86,7 @@ class ChatToolFactory(
                         repoFullName = githubRepo,
                         branch = githubBranch.orEmpty(),
                         defaultBranch = githubBaseBranch,
+                        autoCommitFeatureBranches = githubAutoCommit,
                     )
                 )
             }

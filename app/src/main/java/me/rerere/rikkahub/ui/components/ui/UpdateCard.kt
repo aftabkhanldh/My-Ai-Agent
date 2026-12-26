@@ -58,32 +58,44 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
     val updateChecker = koinInject<UpdateChecker>()
     val context = LocalContext.current
     val toaster = LocalToaster.current
-    state.onError {
-        Card {
-            Column(
-                modifier = Modifier
-                    .padding(8.dp)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.update_card_check_failed),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.error
-                )
-                Text(
-                    text = it.message ?: stringResource(R.string.update_card_unknown_error),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error
-                )
+    state.onError { err ->
+        val msg = err.message.orEmpty()
+        val causeMsg = err.cause?.message.orEmpty()
+        val isNoRelease = msg.contains("404") ||
+            msg.contains("No release", ignoreCase = true) ||
+            causeMsg.contains("404") ||
+            causeMsg.contains("No release", ignoreCase = true) ||
+            msg.contains("Failed to check GitHub Releases", ignoreCase = true)
+        if (!isNoRelease) {
+            Card {
+                Column(
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.update_card_check_failed),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        text = msg.ifBlank { stringResource(R.string.update_card_unknown_error) },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
     }
     state.onSuccess { info ->
+        if (info.version.isBlank() || info.downloads.isEmpty()) return@onSuccess
         var showDetail by remember { mutableStateOf(false) }
         var dismissed by remember { mutableStateOf(false) }
         val current = remember { Version(BuildConfig.VERSION_NAME) }
-        val latest = remember(info) { Version(info.version) }
+        val latest = remember(info.version) {
+            runCatching { Version(info.version) }.getOrDefault(current)
+        }
         if (latest > current && !dismissed) {
             Card(
                 onClick = {

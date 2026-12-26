@@ -73,6 +73,8 @@ jobs:
           ./gradlew test --continue --stacktrace
 
       - name: Build GitHub Debug APK
+        env:
+          GITHUB_OAUTH_CLIENT_ID: ${{ secrets.GITHUB_OAUTH_CLIENT_ID }}
         run: ./gradlew assembleGithubDebug --stacktrace
 
       - name: Verify armeabi-v7a folder and full native library parity

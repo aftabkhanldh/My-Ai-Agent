@@ -3,21 +3,28 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -46,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +61,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,8 +76,10 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Bug01
+import me.rerere.hugeicons.stroke.CloudServer
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.Github
@@ -77,13 +88,16 @@ import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Share04
+import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
+import me.rerere.rikkahub.data.github.CodespacesApiClient
 import me.rerere.rikkahub.data.github.GitHubApiClient
 import me.rerere.rikkahub.data.github.GitHubStagingStore
 import me.rerere.rikkahub.data.model.Assistant
@@ -107,7 +121,9 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.github.GitHubActionsSheet
+import me.rerere.rikkahub.ui.pages.github.GitHubCodespaceQuickSheet
 import me.rerere.rikkahub.ui.pages.github.GitHubDiffCommitSheet
+import me.rerere.rikkahub.ui.pages.github.GitHubNewRepoSheet
 import me.rerere.rikkahub.ui.pages.github.GitHubRepoBranchSheet
 import me.rerere.rikkahub.ui.pages.home.isHomeTwoPane
 import me.rerere.rikkahub.utils.base64Decode
@@ -317,14 +333,34 @@ private fun ChatPageContent(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val workspaceRepository: WorkspaceRepository = koinInject()
+    val settingsStore: SettingsStore = koinInject()
     val gitHubClient: GitHubApiClient = koinInject()
+    val codespacesClient: CodespacesApiClient = koinInject()
     val gitHubStagingStore: GitHubStagingStore = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
 
-    val githubRepo = conversation.config?.githubRepo
-    val githubBranch = conversation.config?.githubBranch
-    val githubBaseBranch = conversation.config?.githubBaseBranch ?: "main"
-    val githubAgentEnabled = conversation.config?.githubAgentEnabled ?: false
+    val ghConfig = setting.gitHubConfig
+    val hasChatRepo = !conversation.config?.githubRepo.isNullOrBlank()
+    val githubRepo = if (hasChatRepo) {
+        conversation.config?.githubRepo
+    } else {
+        ghConfig.activeRepo.takeIf { ghConfig.isConnected && it.isNotBlank() }
+    }
+    val githubBranch = if (hasChatRepo) {
+        conversation.config?.githubBranch
+    } else {
+        ghConfig.activeBranch.takeIf { it.isNotBlank() }
+    }
+    val githubBaseBranch = if (hasChatRepo) {
+        conversation.config?.githubBaseBranch ?: "main"
+    } else {
+        ghConfig.activeBaseBranch.ifBlank { "main" }
+    }
+    val githubAgentEnabled = if (hasChatRepo) {
+        conversation.config?.githubAgentEnabled ?: false
+    } else {
+        ghConfig.isConnected && !githubRepo.isNullOrBlank()
+    }
     val stagedChangesFlow = remember(conversation.id, githubRepo, githubBranch) {
         if (!githubRepo.isNullOrBlank() && !githubBranch.isNullOrBlank()) {
             gitHubStagingStore.observeChanges(conversation.id.toString(), githubRepo, githubBranch)
@@ -337,6 +373,8 @@ private fun ChatPageContent(
     var showGitHubRepoSheet by remember { mutableStateOf(false) }
     var showGitHubDiffSheet by remember { mutableStateOf(false) }
     var showGitHubActionsSheet by remember { mutableStateOf(false) }
+    var showGitHubCodespaceSheet by remember { mutableStateOf(false) }
+    var showGitHubNewRepoSheet by remember { mutableStateOf(false) }
 
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val selectionState = rememberChatSelectionState()
@@ -388,41 +426,75 @@ private fun ChatPageContent(
         AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
         Scaffold(
             topBar = {
-                TopBar(
-                    settings = setting,
-                    assistant = assistant,
-                    chatModel = currentChatModel,
-                    conversation = conversation,
-                    bigScreen = bigScreen,
-                    drawerState = drawerState,
-                    onBack = if (imMode && !bigScreen) navController::popBackStack else null,
-                    hazeState = hazeState,
-                    showCapsuleBackground = listScrolledUnderTopBar,
-                    onNewChat = {
-                        navigateToChatPage(navController)
-                    },
-                    onShowOverview = {
-                        selectionState.selecting = false
-                        previewMode = true
-                    },
-                    onExport = {
-                        // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
-                        previewMode = false
-                        selectionState.start(conversation.messageNodes.map { it.id })
-                    },
-                    onDelete = {
-                        showDeleteConfirm = true
-                    },
-                    onUpdateTitle = {
-                        vm.updateTitle(it)
-                    },
-                    githubRepo = githubRepo,
-                    githubBranch = githubBranch,
-                    stagedCount = stagedChanges.size,
-                    onOpenGitHubRepo = { showGitHubRepoSheet = true },
-                    onOpenGitHubDiff = { showGitHubDiffSheet = true },
-                    onOpenGitHubActions = { showGitHubActionsSheet = true },
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopBar(
+                        settings = setting,
+                        assistant = assistant,
+                        chatModel = currentChatModel,
+                        conversation = conversation,
+                        bigScreen = bigScreen,
+                        drawerState = drawerState,
+                        onBack = if (imMode && !bigScreen) navController::popBackStack else null,
+                        hazeState = hazeState,
+                        showCapsuleBackground = listScrolledUnderTopBar,
+                        onNewChat = {
+                            navigateToChatPage(navController)
+                        },
+                        onShowOverview = {
+                            selectionState.selecting = false
+                            previewMode = true
+                        },
+                        onExport = {
+                            // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
+                            previewMode = false
+                            selectionState.start(conversation.messageNodes.map { it.id })
+                        },
+                        onDelete = {
+                            showDeleteConfirm = true
+                        },
+                        onUpdateTitle = {
+                            vm.updateTitle(it)
+                        },
+                        githubRepo = githubRepo,
+                        githubBranch = githubBranch,
+                        stagedCount = stagedChanges.size,
+                        onOpenGitHubRepo = { showGitHubRepoSheet = true },
+                        onOpenGitHubDiff = { showGitHubDiffSheet = true },
+                        onOpenGitHubActions = { showGitHubActionsSheet = true },
+                    )
+                    if (ghConfig.isConnected) {
+                        ActiveRepoPillBar(
+                            repoFullName = githubRepo,
+                            branch = githubBranch,
+                            stagedCount = stagedChanges.size,
+                            autoCommitEnabled = ghConfig.autoCommitFeatureBranches,
+                            onSelectRepo = { showGitHubRepoSheet = true },
+                            onNewProject = { showGitHubNewRepoSheet = true },
+                            onOpenCodespace = {
+                                if (!githubRepo.isNullOrBlank()) showGitHubCodespaceSheet = true
+                                else navController.navigate(Screen.Agents)
+                            },
+                            onOpenDiff = { showGitHubDiffSheet = true },
+                            onOpenActions = { showGitHubActionsSheet = true },
+                            onToggleAutoCommit = { enabled ->
+                                scope.launch {
+                                    settingsStore.update { current ->
+                                        current.copy(
+                                            gitHubConfig = current.gitHubConfig.copy(
+                                                autoCommitFeatureBranches = enabled
+                                            )
+                                        )
+                                    }
+                                    toaster.show(
+                                        if (enabled) "Auto-Commit ON for feature branches"
+                                        else "Safe Diff mode ON (approval required)",
+                                        type = ToastType.Info,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
             },
             bottomBar = {
                 val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
@@ -607,11 +679,63 @@ private fun ChatPageContent(
                 currentAgentEnabled = githubAgentEnabled,
                 onSelect = { repo, branch, baseBranch, agentEnabled ->
                     vm.updateGitHubTarget(repo, branch, baseBranch, agentEnabled)
+                    scope.launch {
+                        settingsStore.update { current ->
+                            current.copy(
+                                gitHubConfig = current.gitHubConfig.copy(
+                                    activeRepo = repo.orEmpty(),
+                                    activeBranch = branch.orEmpty(),
+                                    activeBaseBranch = baseBranch?.ifBlank { "main" } ?: "main",
+                                )
+                            )
+                        }
+                    }
                 },
                 onOpenGitHubSettings = {
                     navController.navigate(Screen.SettingGitHub)
                 },
+                onCreateNewProject = {
+                    showGitHubNewRepoSheet = true
+                },
                 onDismiss = { showGitHubRepoSheet = false },
+            )
+        }
+
+        if (showGitHubNewRepoSheet) {
+            GitHubNewRepoSheet(
+                gitHubConfig = setting.gitHubConfig,
+                gitHubClient = gitHubClient,
+                onCreated = { created ->
+                    vm.updateGitHubTarget(created.fullName, created.defaultBranch, created.defaultBranch, true)
+                    scope.launch {
+                        settingsStore.update { current ->
+                            current.copy(
+                                gitHubConfig = current.gitHubConfig.copy(
+                                    activeRepo = created.fullName,
+                                    activeBranch = created.defaultBranch,
+                                    activeBaseBranch = created.defaultBranch,
+                                )
+                            )
+                        }
+                    }
+                    showGitHubNewRepoSheet = false
+                },
+                onDismiss = { showGitHubNewRepoSheet = false },
+            )
+        }
+
+        if (showGitHubCodespaceSheet && !githubRepo.isNullOrBlank()) {
+            GitHubCodespaceQuickSheet(
+                repoFullName = githubRepo,
+                branch = githubBranch,
+                gitHubConfig = setting.gitHubConfig,
+                gitHubClient = gitHubClient,
+                codespacesClient = codespacesClient,
+                onOpenGitHubSettings = {
+                    showGitHubCodespaceSheet = false
+                    navController.navigate(Screen.SettingGitHub)
+                },
+                onDismiss = { showGitHubCodespaceSheet = false },
             )
         }
 
@@ -1035,6 +1159,159 @@ private fun ChatPageMenu(
                     destructive = true,
                     onClick = onDelete,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveRepoPillBar(
+    repoFullName: String?,
+    branch: String?,
+    stagedCount: Int,
+    autoCommitEnabled: Boolean,
+    onSelectRepo: () -> Unit,
+    onNewProject: () -> Unit,
+    onOpenCodespace: () -> Unit,
+    onOpenDiff: () -> Unit,
+    onOpenActions: () -> Unit,
+    onToggleAutoCommit: (Boolean) -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val shortName = repoFullName?.substringAfter('/') ?: "Select repo"
+    val branchText = branch?.takeIf { it.isNotBlank() } ?: "main"
+    val label = if (!repoFullName.isNullOrBlank()) "$shortName ($branchText)" else "Select Active Repo"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            Surface(
+                onClick = { menuExpanded = true },
+                color = if (!repoFullName.isNullOrBlank()) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (!repoFullName.isNullOrBlank()) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                shape = RoundedCornerShape(50),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(HugeIcons.Github, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (stagedCount > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text(
+                                text = "$stagedCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Switch Repo / Branch") },
+                    leadingIcon = { Icon(HugeIcons.GitFork, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        menuExpanded = false
+                        onSelectRepo()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("New Project Repo") },
+                    leadingIcon = { Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        menuExpanded = false
+                        onNewProject()
+                    },
+                )
+                if (!repoFullName.isNullOrBlank()) {
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Open in Codespace") },
+                        leadingIcon = { Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenCodespace()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (stagedCount > 0) "Approve Diff & Commit ($stagedCount)" else "Diff & Commit") },
+                        leadingIcon = { Icon(HugeIcons.GitFork, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenDiff()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("GitHub Actions Runs") },
+                        leadingIcon = { Icon(HugeIcons.Bug01, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenActions()
+                        },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(if (autoCommitEnabled) "Auto-Commit: ON (feature branches)" else "Auto-Commit: OFF (Safe Diff)") },
+                        leadingIcon = {
+                            if (autoCommitEnabled) {
+                                Icon(HugeIcons.Tick02, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleAutoCommit(!autoCommitEnabled)
+                        },
+                    )
+                }
+            }
+        }
+        if (!repoFullName.isNullOrBlank()) {
+            Surface(
+                onClick = onOpenCodespace,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(50),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "Codespace",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

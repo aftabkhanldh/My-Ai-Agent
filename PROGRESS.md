@@ -1,69 +1,45 @@
 # PROGRESS.md — RUAK AGENT
 
-Last updated: 2026-12-26 (branch `feat/ruak-agent-32bit-cloud`)
+Last updated: 2026-12-26 (branch `feat/ruak-v2-oauth-workspace-agents`)
 
 ## Completed
-### TASK 1 — 32-bit (`armeabi-v7a`) Support
-- Added `armeabi-v7a` to `ndk.abiFilters` and `splits.abi.include` in `app/build.gradle.kts`.
-- Compiled official `wangfenjin/simple` `v0.7.1` for `armeabi-v7a` (NDK `28.2.13676358`, `c++_static`, `SIMPLE_WITH_JIEBA=OFF`) and placed stripped binary at `app/src/main/jniLibs/armeabi-v7a/libsimple.so` (1.3 MB, ELF 32-bit ARM EABI5). Added `scripts/build-libsimple-armv7.sh` and `docs/licenses/wangfenjin-simple-LICENSE.txt`.
-- Verified all native AAR deps include `armeabi-v7a` (`quickjs-kt-android`, `camera-core`, `datastore-core-android`, `sqlite-android` `libsqlite3x.so`, `graphics-path`; `:workspace` & `:terminal` build via CMake).
-- Added safe runtime FTS5 fallback in `SQLiteConfiguration.kt` and `MessageFtsManager.kt` (`unicode61` + `snippet()` + `buildUnicode61MatchQuery` if `simple` unavailable).
-- Created `DeviceAbi.kt` and hid 64-bit-only local PRoot Linux workspaces on 32-bit devices while keeping SSH (`WorkspacePage`, `WorkspaceDetailPage`, `WorkspaceTerminalSessionManager`, `WorkspaceSelectSheet`, `AssistantBasicPage`).
-- Fixed `UpdateChecker.kt` & `UpdateCard.kt` to prioritize device-matching ABI APK, warn on incompatible ABI, and properly order `-build.N` tags above bare core and prereleases (`-rc.1`).
-- Updated `.github/workflows/ci.yml` and `.github/workflows/build-apk.yml` to run strict `scripts/verify-armv7-apk.sh` (verifies `lib/armeabi-v7a/` exists, core 5 `.so` present, valid ELF32 `EM_ARM` headers, and full parity with every `.so` in `arm64-v8a`/`x86_64`/`universal` APKs) plus parallel `web-app-check` job running `scripts/test-web-app.mjs` (syntax, asset, markdown `$`, and `360x780` headless Chrome test with 0 console errors).
-- Verified first full green Android CI run `51915952556` (`app-github-armeabi-v7a-debug.apk` 59 MB, all 11 native libs present).
-- Added `app/src/test/java/me/rerere/rikkahub/utils/RuakAgentCoreTest.kt`.
+### V2 Production Upgrade — OAuth Device Flow, Active Workspace, Tool Resilience, Smart Launchers & Polish
+- **One-Tap GitHub OAuth Device Flow + Persistent Session:**
+  - Added `GitHubDeviceAuthClient.kt` (official `github.com/login/device/code` & `oauth/access_token` polling with `authorization_pending`, `slow_down` +5s backoff, `expired_token`, `access_denied`, zero secret logging) registered in `DataSourceModule.kt`.
+  - Added `BuildConfig.GITHUB_OAUTH_CLIENT_ID` in `app/build.gradle.kts` (from `local.properties` or `GITHUB_OAUTH_CLIENT_ID` env/Actions secret) and forwarded it in `.github/workflows/ci.yml` and `.github/workflows/build-apk.yml`.
+  - Extended encrypted `GitHubConfig` (`oauthClientId`, `authMethod`, `activeRepo`, `activeBranch`, `activeBaseBranch`, `autoCommitFeatureBranches`) with zero new DataStore keys (100% backward compatible).
+  - Upgraded `SettingGitHubPage.kt` with primary OAuth Device Flow (auto-copies user code, opens `github.com/login/device` in Chrome Custom Tab, editable Client ID + 1-tap "Create OAuth App" link) and tucked manual PAT cleanly under collapsible fallback section.
+- **Project Workspace Flow (`+ New Project` / `Select Repo` → Global Binding → Auto-Work):**
+  - Added `createRepository`, `listWorkflows`, `dispatchWorkflow`, `rerunFailedJobs`, and 2GB RAM file-size guards (`MAX_BLOB_FETCH_BYTES = 2MB`, `MAX_TEXT_FILE_BYTES = 512KB`) to `GitHubApiClient.kt`.
+  - Created `GitHubNewRepoSheet.kt` (private/public, README init, `.gitignore` template picker, auto-binds Active Workspace).
+  - Upgraded `GitHubHubPage.kt` with Connected badge, `+ New Project`, `Select Repo`, global Active Workspace card, feature-branch Auto-Commit switch, and `Open in Codespace`.
+  - Upgraded `GitHubRepoBranchSheet.kt` with last-updated dates, active highlight, and `+ New Project` shortcut.
+  - Upgraded `ChatPage.kt` with compact `ActiveRepoPillBar` (`repo (branch)`, staged diff badge, tap-to-switch menu for Repo / New Project / Codespace / Diff / Actions / Auto-Commit) and `ChatRequestFactory.kt` auto-inheriting global Active Repo across chats.
+  - Added `github_list_workflows` and `github_trigger_workflow` tools + feature-branch Auto-Commit option in `GitHubAgentTools.kt` (protected branches & secret scanner ALWAYS stay hard-blocked).
+- **Tool-Calling Resilience:**
+  - Created `ai/src/main/java/me/rerere/ai/agent/ToolArgsSanitizer.kt` (markdown fence stripping, balanced object extraction, trailing commas, double-encoded JSON unwrapping, `string -> array/object/bool/int/number` coercion, required field validation).
+  - Wired into `AgentLoop.kt` (`requestApprovals` + `runTool`) with structured schema-correction feedback allowing 1 automatic retry per consecutive malformed call.
+- **Direct "Open in Codespace" Escape Hatch:**
+  - Added `CodespacesApiClient.listCodespacesForRepo` and reusable `GitHubCodespaceQuickSheet.kt` (shared by `GitHubHubPage`, `ChatPage` Active Repo Pill, and `AgentsPage`), auto-checking `.devcontainer/devcontainer.json` existence so repos without one (e.g. `AR11`) launch cleanly on GitHub's default 2-core container instead of 422.
+- **Agents Tab & Provider Presets:**
+  - Added 1-tap `xKiro` (`https://api.xkiro.com/v1`, `qwen/qwen3.8-max:free` & `qwen/qwen3.8-omni-flash:free`), `FreeModel` (`GPT-6.2 Astra`), `AWS Bedrock`, and `Custom Anthropic Compatible` presets to `RecommendedProviders.kt`.
+  - Upgraded `AgentsPage.kt` with Custom API (Default) vs AWS Bedrock switcher on Claude Code (`xKiro`/`Custom`) & Codex (`xKiro`/`FreeModel`/`Custom`), dynamic secrets/config preview with 1-tap Copy, and top `Open Codespace` banner.
+  - Upgraded `.devcontainer/setup.sh` and `.devcontainer/devcontainer.json` with smart `ruak-claude` and `ruak-codex` launchers (`--custom` / `--bedrock` + auto-detect + TOML validation + zero secret echoing) and `ruak-agy` launcher.
+- **Update Banner 404 Fix:**
+  - Fixed `UpdateChecker.kt` (returns silent up-to-date `UpdateInfo` on HTTP 404 / blank tag, rethrows `CancellationException`) and `UpdateCard.kt` (never shows red error card for missing releases).
+- **Tests Added:**
+  - `ai/src/test/java/me/rerere/ai/agent/ToolArgsSanitizerTest.kt`
+  - `app/src/test/java/me/rerere/rikkahub/data/github/GitHubV2Test.kt`
+  - Dry-run launcher verification (`bash -n`, `--custom`, `--bedrock`, unset checks, no secret leaks, TOML injection guard, `ruak-agy`, JSON validity).
 
-### TASK 2 — Branding & Icons
-- Resized exact uploaded logo/banner assets via Pillow (logo never redrawn):
-  - `ic_launcher.png` (legacy, from `ruak-icon-1024.png`)
-  - `ic_launcher_foreground.png` (from `ruak-icon-foreground.png`, safe zone preserved)
-  - `ic_launcher_background.png` (`#0b0d19`)
-  - `ic_launcher_monochrome.png` & `ic_stat_rikkahub.png` (white alpha silhouette)
-  - `web-app/assets/{icon-512.png,icon-192.png,apple-touch-icon.png,favicon-32.png,favicon.ico,ruak-banner.png}`
-  - `docs/assets/ruak-banner.png`
-- Created `RuakTheme.kt` (`#0b0d19` obsidian dark, `#94A8FF` primary, `#E2CCA0` champagne accent), set default dark mode & `dynamicColor = false`.
-- Rebranded Android, OAuth, GitHub, and Web app strings to `RUAK AGENT` while keeping `applicationId = "com.aftabkhanldh.aicoder"` and RikkaHub license attribution.
-
-### TASK 3 — Bottom Navigation & Dark UI
-- Added `RuakBottomBar.kt`: **Chat**, **GitHub**, **Agents**, **Settings** with MD3 Expressive animated indicator.
-- Added `GitHubHubPage.kt` and `AgentsPage.kt` (3 sections: **Antigravity**, **Claude Code**, **Codex**).
-- Wired `Screen.GitHubHub`, `Screen.Agents`, and `RuakBottomBar` in `RouteActivity.kt` (auto-hides on IME / detail screens).
-
-### TASK 4 — Cloud Agents in GitHub Codespaces
-- Added `.devcontainer/{devcontainer.json,setup.sh,start-terminal.sh,README.md}`:
-  - Private forwarded port `7681` only (`ttyd` bound strictly to `127.0.0.1:7681` over persistent `tmux`).
-  - Installs `agy`, Claude Code (`CLAUDE_CODE_USE_BEDROCK=1`), and Codex CLI (`@openai/codex@latest`, `~/.codex/config.toml` with `model_provider = "amazon-bedrock-runtime"` and `web_search = "disabled"`).
-  - Recommended secrets only; no keys in code/repo/logs.
-- Added `CodespacesModels.kt` & `CodespacesApiClient.kt` (list/create/start/stop/delete/machines) registered in `DataSourceModule.kt`.
-- Documented why raw JSch cannot SSH directly into Codespaces (no plain TCP port 22; Dev Tunnels relay) and opened private terminal / OAuth / web URLs via Chrome Custom Tab while keeping native SSH terminal for user's own SSH server.
-
-### TASK 5 — Bug Fixes & `web-app/`
-- Android:
-  - `BedrockProvider.kt`: switched `streamText` to `channelFlow` for live streaming chunks.
-  - `GitHubAgentTools.kt`: fixed `start_line > lines.size` crash, clarified default-branch code search, skipped redundant job fetch, guarded JSON primitive casts.
-  - `ApiConnectorClient.kt`: bounded stream read to `MAX_RESPONSE_BYTES`.
-  - `GitHubApiClient.kt`: paginated `listBranches`, fixed `readFile` empty check before base64 decode, fixed `readBoundedBytes`, balanced `extractZipLogs` across all sections so earlier failing jobs aren't dropped.
-  - `GitHubRepoBranchSheet.kt`: paginated `listRepos`, cleared stale branches & guarded async race, fixed `"New branch from ..."` label.
-  - `SettingMcpPage.kt`: `runCatching` + toast on Disconnect OAuth.
-  - `ChatPage.kt`: `onSendErrorToAgent` appends instead of overwriting draft.
-  - `SettingApiConnectorsPage.kt`: `runCatching`, duplicate tool slug guard, clear unused auth secrets, exposed `customHeaders` & `timeoutSeconds`.
-  - `SettingPage.kt`: removed dead imports/unused variable.
-- Web App (`web-app/`):
-  - Fixed `$`-replacement corruption in `renderMarkdown()` AND `github_stage_edit` (`() => ...`).
-  - Added unique block sentinels, unclosed streaming fence handling, safe `https://` links, lists, blockquotes, and one-tap code copy.
-  - Shortened mobile input placeholder (`"Message RUAK AGENT…"`) and responsive CSS so it never clips on phones.
-  - Throttled streaming renders with `requestAnimationFrame`, preserved `<details>` reasoning open state, sticky bottom scroll.
-  - Added Gemini image/text attachments and thought parsing.
-  - Added strict JSON header validation, safe `ghVerifyBtn` (`tokenOverride`), `openGitHubModal` error handling, `loadGhBranchesUI` race guard, `exportDataBtn` `revokeObjectURL` (`ruak-agent-web-chats.json`), and fixed `approveCommitBtn` listener loss when appending PR link.
-  - Aligned theme to `#0b0d19` obsidian dark, wired `manifest.webmanifest`, favicons, logo, and `ruak-banner.png`. Honest about Web vs Android capabilities (no fake agent features).
-
-### TASK 6 — Docs & Phone Signing Guide
-- Created `docs/SIGNING_FROM_PHONE.md` (Termux keystore + base64 + 4 GitHub Secrets).
-- Updated `README.md` and `web-app/README.md`.
+### Earlier Milestones (Merged on `master` at `21d7471`)
+- PR #1 (`fe91236`): 32-bit `armeabi-v7a` + `libsimple.so` + FTS5 fallback + PRoot hide + RUAK AGENT branding + bottom nav + Codespaces + web-app `$` & mobile fixes + strict `verify-armv7-apk.sh` & `test-web-app.mjs` CI.
+- PR #2 (`21d7471`): Removed remaining rabbit icons/SVG across Android & web-ui, updated all 9 `strings.xml` locales (preserved RikkaHub license notice).
 
 ## Remaining / User Actions
-- Merge PR after GitHub Actions CI passes (and review).
-- On phone: follow `docs/SIGNING_FROM_PHONE.md` to create `ruak-release.jks` and add `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` secrets, then run **Build & Release Signed APK**.
-- Configure Vercel project with Root Directory `web-app` (optional, for web access).
-- On-device verification: install `ruak-agent-*-armeabi-v7a.apk` on 32-bit Android phone, verify launch, chat search, SSH workspace, GitHub connect, Codespaces create/start/private terminal, Bedrock, and live OAuth flows (not testable inside this headless Linux sandbox).
+- Wait for PR #3 CI to pass 100% green, merge into `master`, and download `app-github-armeabi-v7a-debug.apk` from GitHub Actions `debug-apk` artifact.
+- Optional 1-time setup: create a GitHub OAuth App (enable Device Flow) and paste its Client ID in `Settings → GitHub` (or save as `GITHUB_OAUTH_CLIENT_ID` secret); add `xKiro` API key in `Settings → Providers` and GitHub Codespaces Secrets (`XKIRO_API_KEY`).
+- For Vercel web deploy: set project Root Directory to `web-app` (not `web-ui`).
+- For signed releases: follow `docs/SIGNING_FROM_PHONE.md` to add keystore secrets and run **Build & Release Signed APK**.
+- On-device verification (Xiaomi M2006C3LI / Android 11 / 32-bit / 2GB RAM): test OAuth Device Flow, selecting `AR11`, prompt-to-code diff/commit, `Open in Codespace`, and xKiro/Codex/Claude launchers.
+

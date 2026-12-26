@@ -14,14 +14,52 @@ data class GitHubConfig(
     val displayName: String = "",
     val avatarUrl: String = "",
     val scopes: List<String> = emptyList(),
+    val oauthClientId: String = "",
+    val authMethod: String = AUTH_METHOD_PAT,
+    val activeRepo: String = "",
+    val activeBranch: String = "",
+    val activeBaseBranch: String = "main",
+    val autoCommitFeatureBranches: Boolean = false,
 ) {
     val isConnected: Boolean
         get() = accessToken.isNotBlank() && login.isNotBlank()
 
+    val activeRepoRef: GitHubRepoRef?
+        get() = GitHubRepoRef.parse(activeRepo)
+
+    val effectiveOAuthClientId: String
+        get() = oauthClientId.trim()
+
     companion object {
         const val DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com"
+        const val AUTH_METHOD_PAT = "pat"
+        const val AUTH_METHOD_OAUTH = "oauth"
+        const val DEFAULT_OAUTH_SCOPES = "repo codespace workflow read:user"
     }
 }
+
+data class GitHubDeviceCode(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUri: String,
+    val expiresInSeconds: Int,
+    val intervalSeconds: Int,
+)
+
+sealed interface GitHubOAuthPollResult {
+    data class Success(val accessToken: String, val scope: String) : GitHubOAuthPollResult
+    data object Pending : GitHubOAuthPollResult
+    data class SlowDown(val nextIntervalSeconds: Int) : GitHubOAuthPollResult
+    data class Error(val code: String, val description: String) : GitHubOAuthPollResult
+}
+
+data class GitHubWorkflow(
+    val id: Long,
+    val name: String,
+    val path: String,
+    val state: String,
+    val htmlUrl: String,
+)
 
 data class GitHubUser(
     val login: String,

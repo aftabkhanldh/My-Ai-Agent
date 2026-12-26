@@ -20,8 +20,29 @@
     }
   },
   "secrets": {
+    "XKIRO_API_KEY": {
+      "description": "xKiro API key for Claude Code & Codex custom mode (never commit to repo)"
+    },
+    "CUSTOM_ANTHROPIC_API_KEY": {
+      "description": "Optional custom Anthropic-compatible API key for ruak-claude --custom"
+    },
+    "CUSTOM_ANTHROPIC_BASE_URL": {
+      "description": "Optional Anthropic-compatible base URL (default: https://api.xkiro.com)"
+    },
+    "CUSTOM_CLAUDE_MODEL": {
+      "description": "Optional model ID for ruak-claude --custom (default: qwen/qwen3.8-max:free)"
+    },
+    "CUSTOM_OPENAI_API_KEY": {
+      "description": "Optional custom OpenAI-compatible API key for ruak-codex --custom"
+    },
+    "CUSTOM_OPENAI_BASE_URL": {
+      "description": "Optional OpenAI-compatible base URL (default: https://api.xkiro.com/v1)"
+    },
+    "CUSTOM_CODEX_MODEL": {
+      "description": "Optional model ID for ruak-codex --custom (default: qwen/qwen3.8-max:free)"
+    },
     "AWS_BEARER_TOKEN_BEDROCK": {
-      "description": "Amazon Bedrock API key for Claude Code and Codex CLI (never commit to repo)"
+      "description": "Amazon Bedrock API key for Claude Code and Codex CLI --bedrock mode (never commit to repo)"
     },
     "AWS_REGION": {
       "description": "AWS Region where your Bedrock models are enabled (e.g. us-east-1 or us-east-2)"

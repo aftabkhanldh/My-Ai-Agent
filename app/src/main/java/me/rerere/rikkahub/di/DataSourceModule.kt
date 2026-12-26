@@ -340,6 +340,10 @@ val dataSourceModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.github.GitHubDeviceAuthClient(okHttpClient = get())
+    }
+
+    single {
         me.rerere.rikkahub.data.github.GitHubStagingStore()
     }
 
