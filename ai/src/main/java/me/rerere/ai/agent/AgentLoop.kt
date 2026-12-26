@@ -229,7 +229,7 @@ internal class AgentLoop(
                 val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
                 consecutiveMalformedByTool[tool.toolName] = attempts
                 val payload = buildJsonObject {
-                    put("error", "Invalid tool arguments for ${tool.toolName}: ${sanitized.reason}")
+                    put("error", "Invalid tool arguments JSON for ${tool.toolName}: ${sanitized.reason}")
                     put("expected_schema", sanitized.expectedSchema)
                     put("retry_attempt", attempts)
                     put("retry_allowed", attempts <= 1)
