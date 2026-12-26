@@ -136,7 +136,7 @@ class BedrockProvider(
         providerSetting: ProviderSetting.Bedrock,
         messages: List<UIMessage>,
         params: TextGenerationParams,
-    ): Flow<StreamChunk> = flow {
+    ): Flow<StreamChunk> = kotlinx.coroutines.flow.channelFlow {
         val modelId = params.model.modelId.trim()
         val rawBody = buildConverseBody(providerSetting, messages, params)
         val payload = json.encodeToString(rawBody).toByteArray(Charsets.UTF_8)
@@ -156,7 +156,6 @@ class BedrockProvider(
             val blockState = mutableMapOf<Int, BlockAccumulator>()
             var stopReason: String? = null
             var latestUsage: TokenUsage? = null
-            val pendingChunks = mutableListOf<StreamChunk>()
 
             AwsEventStreamDecoder.readFrames(res.body.byteStream()) { frame ->
                 when (frame.messageType) {
@@ -171,14 +170,18 @@ class BedrockProvider(
                             blockState = blockState,
                             onStopReason = { stopReason = it },
                             onUsage = { latestUsage = it },
-                            emitChunk = { pendingChunks += it },
+                            emitChunk = { chunk ->
+                                val result = trySend(chunk)
+                                if (result.isFailure && !result.isClosed) {
+                                    kotlinx.coroutines.runBlocking { send(chunk) }
+                                }
+                            },
                         )
                     }
                 }
             }
-            pendingChunks.forEach { emit(it) }
-            latestUsage?.let { emit(StreamChunk.Usage(it)) }
-            emit(StreamChunk.Finish(finishReason = stopReason, model = modelId))
+            latestUsage?.let { send(StreamChunk.Usage(it)) }
+            send(StreamChunk.Finish(finishReason = stopReason, model = modelId))
         }
     }.flowOn(Dispatchers.IO)
 

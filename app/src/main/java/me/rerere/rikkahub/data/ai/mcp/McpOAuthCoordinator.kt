@@ -180,7 +180,7 @@ internal class McpOAuthCoordinator(
                 val registration = oauthClient.registerClient(
                     registrationEndpoint = registrationEndpoint,
                     request = OAuthHttpClient.ClientRegistrationRequest(
-                        clientName = config.commonOptions.name.ifBlank { "AI Coder" },
+                        clientName = config.commonOptions.name.ifBlank { "RUAK AGENT" },
                         redirectUris = listOf(redirectUri),
                         scope = scope,
                     ),

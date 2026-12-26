@@ -22,8 +22,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,6 +78,8 @@ import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
+import me.rerere.rikkahub.ui.components.nav.RuakBottomBar
+import me.rerere.rikkahub.ui.components.nav.RuakTab
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -85,6 +92,7 @@ import me.rerere.rikkahub.ui.hooks.readBooleanPreference
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.rememberCustomAsrState
 import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
+import me.rerere.rikkahub.ui.pages.agents.AgentsPage
 import me.rerere.rikkahub.ui.pages.assistant.AssistantPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantBasicPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDetailPage
@@ -130,6 +138,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesUIPage
 import me.rerere.rikkahub.ui.pages.setting.SettingThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingFilesPage
 import me.rerere.rikkahub.ui.pages.connectors.SettingApiConnectorsPage
+import me.rerere.rikkahub.ui.pages.github.GitHubHubPage
 import me.rerere.rikkahub.ui.pages.github.SettingGitHubPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpPage
@@ -351,22 +360,43 @@ class RouteActivity : ComponentActivity() {
                 LocalTTSState provides tts,
                 LocalASRState provides asr,
             ) {
-                Box(
+                val density = LocalDensity.current
+                val imeVisible = WindowInsets.ime.getBottom(density) > 0
+                val currentScreen = backStack.lastOrNull()
+                val activeRuakTab = when (currentScreen) {
+                    is Screen.Chat, Screen.Home -> RuakTab.CHAT
+                    Screen.GitHubHub -> RuakTab.GITHUB
+                    Screen.Agents -> RuakTab.AGENTS
+                    Screen.Setting -> RuakTab.SETTINGS
+                    else -> null
+                }
+                val showBottomBar = activeRuakTab != null && !imeVisible
+
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .semantics { testTagsAsResourceId = true }
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    NavDisplay(
-                        backStack = backStack,
-                        entryDecorators = listOf(
-                            rememberSaveableStateHolderNavEntryDecorator(),
-                            rememberViewModelStoreNavEntryDecorator(),
-                        ),
-                        modifier = Modifier.fillMaxSize(),
-                        sceneStrategies = listOf(listDetailStrategy),
-                        // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
-                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .then(
+                                if (showBottomBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars)
+                                else Modifier
+                            )
+                    ) {
+                        NavDisplay(
+                            backStack = backStack,
+                            entryDecorators = listOf(
+                                rememberSaveableStateHolderNavEntryDecorator(),
+                                rememberViewModelStoreNavEntryDecorator(),
+                            ),
+                            modifier = Modifier.fillMaxSize(),
+                            sceneStrategies = listOf(listDetailStrategy),
+                            // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
+                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
                         transitionSpec = {
                             if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                             else {
@@ -576,6 +606,20 @@ class RouteActivity : ComponentActivity() {
                                 SettingMcpDetailPage(id = Uuid.parse(key.serverId))
                             }
 
+                            entry<Screen.GitHubHub>(
+                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() } +
+                                    NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
+                            ) {
+                                GitHubHubPage()
+                            }
+
+                            entry<Screen.Agents>(
+                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() } +
+                                    NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
+                            ) {
+                                AgentsPage()
+                            }
+
                             entry<Screen.SettingGitHub> {
                                 SettingGitHubPage()
                             }
@@ -704,6 +748,30 @@ class RouteActivity : ComponentActivity() {
                         state = toastState,
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
+                    }
+                    AnimatedVisibility(
+                        visible = showBottomBar,
+                        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    ) {
+                        if (activeRuakTab != null) {
+                            RuakBottomBar(
+                                selectedTab = activeRuakTab,
+                                onSelect = { tab ->
+                                    if (tab == activeRuakTab) return@RuakBottomBar
+                                    while (backStack.size > 1) {
+                                        backStack.removeLastOrNull()
+                                    }
+                                    when (tab) {
+                                        RuakTab.CHAT -> Unit
+                                        RuakTab.GITHUB -> backStack.add(Screen.GitHubHub)
+                                        RuakTab.AGENTS -> backStack.add(Screen.Agents)
+                                        RuakTab.SETTINGS -> backStack.add(Screen.Setting)
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -845,6 +913,12 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class SettingMcpDetail(val serverId: String) : Screen
+
+    @Serializable
+    data object GitHubHub : Screen
+
+    @Serializable
+    data object Agents : Screen
 
     @Serializable
     data object SettingGitHub : Screen

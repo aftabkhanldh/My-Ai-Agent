@@ -36,20 +36,63 @@ private const val TAG = "MessageFtsManager"
  * 所以另用普通表 message_fts_rowid 记录每行索引属于哪个会话，按会话增删都先经它查出 rowid。
  * title、update_at 两列已不再写入，搜索时从 conversationentity 读取，保留只是为了已有索引不用重建。
  */
+internal fun isSimpleTokenizerAvailable(db: SupportSQLiteDatabase): Boolean = runCatching {
+    db.query("SELECT simple_query('a')").use { it.moveToFirst() }
+}.getOrDefault(false)
+
 internal fun createMessageFtsTables(db: SupportSQLiteDatabase) {
-    db.execSQL(
-        """
-        CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
-            text,
-            node_id UNINDEXED,
-            message_id UNINDEXED,
-            conversation_id UNINDEXED,
-            title UNINDEXED,
-            update_at UNINDEXED,
-            tokenize = 'simple'
+    val useSimple = isSimpleTokenizerAvailable(db)
+    val existingSql = runCatching {
+        db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'message_fts'")
+            .use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
+    }.getOrDefault("")
+    val needsTokenizerRebuild = existingSql.isNotBlank() &&
+        !useSimple &&
+        existingSql.contains("tokenize = 'simple'", ignoreCase = true)
+
+    if (needsTokenizerRebuild) {
+        Log.w(TAG, "createMessageFtsTables: simple tokenizer unavailable, rebuilding message_fts with unicode61")
+        db.execSQL("DROP TABLE IF EXISTS message_fts")
+        db.execSQL("DROP TABLE IF EXISTS message_fts_rowid")
+    }
+
+    val tokenizer = if (useSimple) "simple" else "unicode61"
+    runCatching {
+        db.execSQL(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
+                text,
+                node_id UNINDEXED,
+                message_id UNINDEXED,
+                conversation_id UNINDEXED,
+                title UNINDEXED,
+                update_at UNINDEXED,
+                tokenize = '$tokenizer'
+            )
+            """.trimIndent()
         )
-        """.trimIndent()
-    )
+    }.onFailure { err ->
+        if (useSimple) {
+            Log.e(TAG, "createMessageFtsTables: failed with simple tokenizer, falling back to unicode61", err)
+            db.execSQL("DROP TABLE IF EXISTS message_fts")
+            db.execSQL("DROP TABLE IF EXISTS message_fts_rowid")
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
+                    text,
+                    node_id UNINDEXED,
+                    message_id UNINDEXED,
+                    conversation_id UNINDEXED,
+                    title UNINDEXED,
+                    update_at UNINDEXED,
+                    tokenize = 'unicode61'
+                )
+                """.trimIndent()
+            )
+        } else {
+            throw err
+        }
+    }
     val hasRowidTable = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_fts_rowid'")
         .use { it.moveToFirst() }
     if (hasRowidTable) return
@@ -171,18 +214,28 @@ class MessageFtsManager(private val database: AppDatabase) {
     ): List<MessageSearchResult> = withContext(Dispatchers.IO) {
         val results = mutableListOf<MessageSearchResult>()
         if (assistantIds != null && assistantIds.isEmpty()) return@withContext results
-        val matchQuery = buildFtsMatchQuery(keyword, ::simpleQuery) ?: return@withContext results
+        val useSimple = isSimpleTokenizerAvailable(db)
+        val matchQuery = if (useSimple) {
+            buildFtsMatchQuery(keyword, ::simpleQuery)
+        } else {
+            buildUnicode61MatchQuery(keyword)
+        } ?: return@withContext results
         val assistantFilter = if (assistantIds != null) {
             "AND conversation.assistant_id IN (${assistantIds.joinToString { "?" }})"
         } else {
             ""
+        }
+        val snippetExpr = if (useSimple) {
+            "simple_snippet(message_fts, 0, '[', ']', '...', 30)"
+        } else {
+            "snippet(message_fts, 0, '[', ']', '...', 30)"
         }
         // 标题和更新时间以会话表为准，改标题、发消息都不用改写索引
         val cursor = db.query(
             """
             SELECT message_fts.node_id, message_fts.message_id, message_fts.conversation_id,
                    conversation.title, conversation.update_at,
-                   simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet
+                   $snippetExpr AS snippet
             FROM message_fts
             JOIN conversationentity AS conversation ON conversation.id = message_fts.conversation_id
             WHERE message_fts.text MATCH ?
@@ -192,7 +245,7 @@ class MessageFtsManager(private val database: AppDatabase) {
             """.trimIndent(),
             arrayOf(matchQuery, *assistantIds.orEmpty().toTypedArray())
         )
-        Log.i(TAG, "search: $keyword")
+        Log.i(TAG, "search (simple=$useSimple): $keyword")
         cursor.use {
             while (it.moveToNext()) {
                 results.add(
@@ -216,6 +269,16 @@ class MessageFtsManager(private val database: AppDatabase) {
             "SELECT simple_query(?)",
             arrayOf(text)
         ).use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
+}
+
+internal fun buildUnicode61MatchQuery(keyword: String): String? {
+    val terms = keyword.trim()
+        .split(Regex("\\s+"))
+        .mapNotNull { raw ->
+            val cleaned = raw.trim().replace("\"", "\"\"")
+            cleaned.takeIf { it.isNotBlank() }?.let { "\"$it\"*" }
+        }
+    return terms.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
 }
 
 private val QUERY_RUN = Regex("[A-Za-z0-9]+|[^\\sA-Za-z0-9]+")

@@ -43,6 +43,11 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Check standalone web-app syntax
+        run: |
+          node --check web-app/app.js
+          test -f web-app/index.html && test -f web-app/styles.css && test -f web-app/assets/ruak-banner.png
+
       - name: Run unit tests
         run: |
           chmod +x gradlew
@@ -50,6 +55,18 @@ jobs:
 
       - name: Build GitHub Debug APK
         run: ./gradlew assembleGithubDebug --stacktrace
+
+      - name: Verify armeabi-v7a Debug APK contents
+        run: |
+          ls -lh app/build/outputs/apk/github/debug/
+          ARMV7_APK=$(ls app/build/outputs/apk/github/debug/*-armeabi-v7a-debug.apk | head -n1)
+          test -f "$ARMV7_APK" || { echo "::error::Missing armeabi-v7a debug APK!"; exit 1; }
+          echo "=== armeabi-v7a debug APK native libs ==="
+          unzip -l "$ARMV7_APK" | grep 'lib/armeabi-v7a/' || true
+          for req in libsimple.so libsqlite3x.so libquickjs.so libtermux.so libworkspace.so; do
+            unzip -l "$ARMV7_APK" | grep -q "lib/armeabi-v7a/${req}" || { echo "::error::Missing lib/armeabi-v7a/${req} in debug APK!"; exit 1; }
+          done
+          echo "Verified all required armeabi-v7a native libraries in debug APK."
 
       - name: Upload Debug APK artifact
         if: success()

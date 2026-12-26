@@ -63,7 +63,7 @@ class NsdServiceRegistrar(
                 serviceType,
                 serviceName,
                 port,
-                "AI Coder Web Server"
+                "RUAK AGENT Web Server"
             )
             mdns.registerService(serviceInfo)
 

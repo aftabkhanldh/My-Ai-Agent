@@ -427,7 +427,7 @@ fun GitHubDiffCommitSheet(
                                 stagingStore.clear(conversationId, repoFullName, branch)
                                 commitResult = result
                                 prTitle = msg
-                                prBody = "Committed ${result.fileCount} file(s) from AI Coder (${result.commitSha.take(8)})."
+                                prBody = "Committed ${result.fileCount} file(s) from RUAK AGENT (${result.commitSha.take(8)})."
                                 toaster.show("Committed to $branch", type = ToastType.Success)
                             }.onFailure { err ->
                                 errorMessage = err.message ?: "Commit failed"

@@ -1,0 +1,21 @@
+{
+  "name": "RUAK AGENT",
+  "short_name": "RUAK AGENT",
+  "description": "Personal AI coding lab — web studio (BYOK chat, diffs, GitHub PRs & Actions)",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0d19",
+  "theme_color": "#0b0d19",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

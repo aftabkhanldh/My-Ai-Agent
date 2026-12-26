@@ -3,7 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>AI Coder — Personal AI Coding Studio</title>
+  <meta name="theme-color" content="#0b0d19">
+  <meta name="description" content="RUAK AGENT — Personal AI Coding Lab (Web Studio)">
+  <title>RUAK AGENT — Personal AI Coding Lab</title>
+  <link rel="icon" href="./assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+  <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -12,8 +18,8 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true">⌘</span>
-          <span class="brand-name">AI Coder</span>
+          <img class="brand-logo" src="./assets/icon-192.png" alt="RUAK AGENT logo" width="34" height="34">
+          <span class="brand-name">RUAK AGENT</span>
         </div>
         <button class="icon-btn mobile-only" id="closeSidebarBtn" aria-label="Close sidebar">✕</button>
       </div>
@@ -51,7 +57,7 @@
           </button>
           <button class="pill-btn hidden" id="actionsBtn" title="GitHub Actions runs">Actions</button>
           <button class="pill-btn" id="modelPillBtn" title="Switch model / effort / temperature">Model</button>
-          <button class="icon-btn" id="themeToggleBtn" title="Toggle Dark / Light">◐</button>
+          <button class="icon-btn" id="themeToggleBtn" title="Toggle Dark / Light" aria-label="Toggle theme">◐</button>
         </div>
       </header>
 
@@ -59,7 +65,7 @@
       <div class="repo-strip hidden" id="repoStrip">
         <span class="repo-chip" id="repoChipText">owner/repo · branch</span>
         <span class="protection-chip hidden" id="protectionChip">Protected branch (commit blocked)</span>
-        <label class="agent-toggle">
+        <label class="agent-toggle" title="OpenAI-compatible providers support GitHub tool calling on web">
           <input type="checkbox" id="agentModeToggle">
           <span>Agent Mode</span>
         </label>
@@ -69,9 +75,12 @@
       <!-- Message stream -->
       <section class="messages" id="messages">
         <div class="empty-state" id="emptyState">
-          <div class="empty-badge">AI Coder Web</div>
+          <div class="banner-frame">
+            <img class="hero-banner" src="./assets/ruak-banner.png" alt="RUAK AGENT banner">
+          </div>
+          <div class="empty-badge">RUAK AGENT Web</div>
           <h2>Build, inspect diffs, and fix CI from anywhere.</h2>
-          <p>Bring your own OpenAI-compatible, Anthropic, or Gemini API key and GitHub PAT. Everything runs directly in your browser — no backend server, no fake data.</p>
+          <p>Bring your own OpenAI-compatible, Anthropic, or Gemini API key and GitHub PAT. Runs directly in your browser — no backend server, no fake data. Cloud Agents (Codespaces, agy, Claude Code, Codex) and Bedrock run in the Android app.</p>
           <div class="quick-grid">
             <button class="quick-card" id="quickSetupBtn">
               <strong>1. Configure Provider</strong>
@@ -82,8 +91,8 @@
               <span>Attach repo, feature branch &amp; Actions</span>
             </button>
             <button class="quick-card" id="quickLimitsBtn">
-              <strong>Browser Limitations</strong>
-              <span>See what runs on Web vs Android APK</span>
+              <strong>Web vs Android</strong>
+              <span>See real browser limits honestly</span>
             </button>
           </div>
         </div>
@@ -100,13 +109,13 @@
           <textarea
             id="promptInput"
             rows="1"
-            placeholder="Message your AI coding agent… (Shift+Enter for newline)"
+            placeholder="Message RUAK AGENT…"
           ></textarea>
-          <button class="icon-btn stop-btn hidden" id="stopBtn" title="Stop generation">■</button>
-          <button class="send-btn" id="sendBtn" title="Send">↑</button>
+          <button class="icon-btn stop-btn hidden" id="stopBtn" title="Stop generation" aria-label="Stop generation">■</button>
+          <button class="send-btn" id="sendBtn" title="Send" aria-label="Send message">↑</button>
         </div>
         <div class="composer-meta">
-          <span id="composerHint">No direct push to main · Diff approval required before commit</span>
+          <span id="composerHint" class="composer-hint">Diff approval required before commit<span class="desktop-hint"> · Shift+Enter for newline</span></span>
           <span id="chatCostBadge">0 tok</span>
         </div>
       </footer>
@@ -117,7 +126,7 @@
   <dialog class="modal" id="settingsModal">
     <div class="modal-header">
       <h2>Settings</h2>
-      <button class="icon-btn" data-close="settingsModal">✕</button>
+      <button class="icon-btn" data-close="settingsModal" aria-label="Close">✕</button>
     </div>
     <div class="tabs" role="tablist">
       <button class="tab active" data-tab="providersTab">Providers</button>
@@ -213,9 +222,11 @@
       <div class="tab-panel" id="limitsTab">
         <div class="info-list">
           <div class="info-item"><strong>No hardware Keystore:</strong> Browser storage is less isolated than Android Keystore.</div>
+          <div class="info-item"><strong>Cloud Agents (Android app only):</strong> Codespaces lifecycle, Antigravity (<code>agy</code>), Claude Code, and Codex CLI run via the Android app + private Codespace terminal. This web app does not fake agent terminals.</div>
+          <div class="info-item"><strong>GitHub Agent tool calling:</strong> On web, automated tool calling is supported for OpenAI-compatible providers. Anthropic and Gemini work for chat, attachments, reasoning, and token tracking.</div>
           <div class="info-item"><strong>AWS Bedrock unsupported here:</strong> Direct SigV4 requests are blocked by browser CORS without a proxy. Use the native Android app for Bedrock.</div>
-          <div class="info-item"><strong>CORS restrictions:</strong> Some third-party APIs, MCP servers, and GitHub Actions `.zip` log downloads cannot be read directly from static JS.</div>
-          <div class="info-item"><strong>No PRoot / SSH / Phone tools:</strong> Local terminal &amp; device tools require the Android app.</div>
+          <div class="info-item"><strong>CORS restrictions:</strong> Some third-party APIs, MCP servers, and GitHub Actions <code>.zip</code> log downloads cannot be read directly from static JS.</div>
+          <div class="info-item"><strong>No PRoot / SSH / Phone tools:</strong> Local/remote terminals &amp; device tools require the Android app.</div>
           <div class="info-item"><strong>No background streaming:</strong> Closing this tab stops active generations.</div>
           <div class="info-item"><strong>Device-local history:</strong> Chats are stored in IndexedDB here (separate from Android Room DB).</div>
         </div>
@@ -231,7 +242,7 @@
   <dialog class="modal" id="githubModal">
     <div class="modal-header">
       <h2>GitHub Connection</h2>
-      <button class="icon-btn" data-close="githubModal">✕</button>
+      <button class="icon-btn" data-close="githubModal" aria-label="Close">✕</button>
     </div>
     <div class="modal-body">
       <div class="form-group">
@@ -254,7 +265,7 @@
           <select id="ghBranchSelect"></select>
         </div>
         <div class="form-row">
-          <input id="ghNewBranchInput" class="flex-1" type="text" placeholder="ai-coder/fix-something">
+          <input id="ghNewBranchInput" class="flex-1" type="text" placeholder="ruak-agent/fix-something">
           <button class="tonal-btn" id="ghCreateBranchBtn">Create Branch</button>
         </div>
         <button class="primary-btn full-width" id="ghAttachBtn" style="margin-top: 10px;">Attach Repo &amp; Branch</button>
@@ -266,7 +277,7 @@
   <dialog class="modal wide" id="diffModal">
     <div class="modal-header">
       <h2>Diff Preview &amp; Approval</h2>
-      <button class="icon-btn" data-close="diffModal">✕</button>
+      <button class="icon-btn" data-close="diffModal" aria-label="Close">✕</button>
     </div>
     <div class="modal-body">
       <div id="diffGuardBanner" class="warn-box hidden"></div>
@@ -288,7 +299,7 @@
   <dialog class="modal" id="actionsModal">
     <div class="modal-header">
       <h2>GitHub Actions Runs</h2>
-      <button class="icon-btn" data-close="actionsModal">✕</button>
+      <button class="icon-btn" data-close="actionsModal" aria-label="Close">✕</button>
     </div>
     <div class="modal-body">
       <div class="section-row">
@@ -303,7 +314,7 @@
   <dialog class="modal" id="usageModal">
     <div class="modal-header">
       <h2>Token Usage &amp; Estimated Cost</h2>
-      <button class="icon-btn" data-close="usageModal">✕</button>
+      <button class="icon-btn" data-close="usageModal" aria-label="Close">✕</button>
     </div>
     <div class="modal-body" id="usageBody"></div>
   </dialog>

@@ -636,7 +636,9 @@ private fun ChatPageContent(
                 gitHubConfig = setting.gitHubConfig,
                 gitHubClient = gitHubClient,
                 onSendErrorToAgent = { prompt ->
-                    inputState.setMessageText(prompt)
+                    val existing = inputState.textFieldState.text.toString()
+                    val merged = if (existing.isBlank()) prompt else "$existing\n\n$prompt"
+                    inputState.setMessageText(merged)
                 },
                 onDismiss = { showGitHubActionsSheet = false },
             )

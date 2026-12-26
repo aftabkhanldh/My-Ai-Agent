@@ -64,7 +64,7 @@ class UpdateChecker(
                             .addHeader("Accept", "application/vnd.github+json")
                             .addHeader(
                                 "User-Agent",
-                                "AICoder-Android/${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
+                                "RUAK-AGENT-Android/${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
                             )
                             .build()
                     ).await()
@@ -75,18 +75,27 @@ class UpdateChecker(
                         val release = json.decodeFromString<GitHubLatestRelease>(it.body.string())
                         val downloads = release.assets
                             .filter { asset -> asset.name.endsWith(".apk", ignoreCase = true) }
+                            .sortedBy { asset -> DeviceAbi.rankApkForDevice(asset.name) }
                             .map { asset ->
                                 UpdateDownload(
                                     name = asset.name,
                                     url = asset.browserDownloadUrl,
                                     size = formatBytes(asset.size),
+                                    isRecommended = false,
                                 )
                             }
+                        val bestIdx = DeviceAbi.pickBestApkIndex(downloads.map { it.name })
+                        val annotatedDownloads = downloads.mapIndexed { idx, dl ->
+                            dl.copy(
+                                isRecommended = idx == bestIdx,
+                                isCompatible = DeviceAbi.isApkCompatible(dl.name),
+                            )
+                        }
                         UpdateInfo(
                             version = release.tagName.removePrefix("v"),
                             publishedAt = release.publishedAt.orEmpty(),
                             changelog = release.body.orEmpty(),
-                            downloads = downloads,
+                            downloads = annotatedDownloads,
                         )
                     }
                 } catch (e: Exception) {
@@ -143,7 +152,9 @@ private data class GitHubReleaseAsset(
 data class UpdateDownload(
     val name: String,
     val url: String,
-    val size: String
+    val size: String,
+    val isRecommended: Boolean = false,
+    val isCompatible: Boolean = true,
 )
 
 @Serializable
@@ -159,8 +170,8 @@ data class UpdateInfo(
  *
  * 支持完整的 SemVer 规范：MAJOR.MINOR.PATCH[-prerelease][+build]
  * - 预发布版本优先级低于正式版：1.0.0-alpha < 1.0.0
+ * - 仓库 CI 自动生成的 `-build.N` 后缀视为高于裸版本号的增量构建：0.1.0 < 0.1.0-build.1 < 0.1.0-build.2
  * - 预发布标识符按段逐个比较：数字按数值比较，字符串按字典序比较
- * - 预发布标识符优先级：alpha < beta < rc（通过字典序自然满足）
  * - build metadata（+号后面的部分）不影响优先级比较
  */
 @JvmInline
@@ -192,6 +203,14 @@ value class Version(val value: String) : Comparable<Version> {
             val bp = if (i < b.core.size) b.core[i] else 0
             if (ap != bp) return ap.compareTo(bp)
         }
+
+        // Treat CI "-build.<N>" tags as newer incremental builds over the bare core version and prereleases.
+        val aIsBuild = a.prerelease?.firstOrNull().equals("build", ignoreCase = true) &&
+            (a.prerelease?.getOrNull(1)?.toIntOrNull() != null)
+        val bIsBuild = b.prerelease?.firstOrNull().equals("build", ignoreCase = true) &&
+            (b.prerelease?.getOrNull(1)?.toIntOrNull() != null)
+        if (aIsBuild && !bIsBuild) return 1
+        if (bIsBuild && !aIsBuild) return -1
 
         // 主版本号相同时比较预发布标识符
         // 有预发布标识符的版本优先级低于没有的：1.0.0-alpha < 1.0.0

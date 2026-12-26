@@ -110,19 +110,25 @@ class GitHubApiClient(
         config: GitHubConfig,
         repo: GitHubRepoRef,
     ): List<GitHubBranch> = withContext(Dispatchers.IO) {
-        val body = executeGet(
-            config = config,
-            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/branches?per_page=100",
-        )
-        val array = json.parseToJsonElement(body).jsonArray
-        array.map { item ->
-            val obj = item.jsonObject
-            GitHubBranch(
-                name = obj.string("name"),
-                sha = obj["commit"]?.jsonObject?.string("sha").orEmpty(),
-                isProtected = obj.boolean("protected"),
+        val all = mutableListOf<GitHubBranch>()
+        for (page in 1..5) {
+            val body = executeGet(
+                config = config,
+                path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/branches?per_page=100&page=$page",
             )
+            val array = json.parseToJsonElement(body).jsonArray
+            val parsed = array.map { item ->
+                val obj = item.jsonObject
+                GitHubBranch(
+                    name = obj.string("name"),
+                    sha = obj["commit"]?.jsonObject?.string("sha").orEmpty(),
+                    isProtected = obj.boolean("protected"),
+                )
+            }
+            all.addAll(parsed)
+            if (parsed.size < 100) break
         }
+        all
     }
 
     suspend fun getRepoDefaultBranch(
@@ -241,9 +247,6 @@ class GitHubApiClient(
         val encoding = obj.string("encoding")
         val rawContent = obj.string("content")
         val bytes = when {
-            encoding.equals("base64", ignoreCase = true) -> {
-                Base64.getMimeDecoder().decode(rawContent)
-            }
             rawContent.isEmpty() && size > 0L -> {
                 // GitHub contents API omits inline content for files >1MB; fall back to blob endpoint.
                 val blobBody = executeGet(
@@ -252,6 +255,9 @@ class GitHubApiClient(
                 )
                 val blobObj = json.parseToJsonElement(blobBody).jsonObject
                 Base64.getMimeDecoder().decode(blobObj.string("content"))
+            }
+            encoding.equals("base64", ignoreCase = true) -> {
+                Base64.getMimeDecoder().decode(rawContent)
             }
             else -> rawContent.toByteArray(StandardCharsets.UTF_8)
         }
@@ -641,12 +647,13 @@ class GitHubApiClient(
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var total = 0
-        while (true) {
+        while (total < maxBytes) {
             val read = input.read(buffer)
             if (read == -1) break
-            total += read
-            if (total > maxBytes) break
-            out.write(buffer, 0, read)
+            val toWrite = minOf(read, maxBytes - total)
+            out.write(buffer, 0, toWrite)
+            total += toWrite
+            if (toWrite < read) break
         }
         return out.toByteArray()
     }
@@ -672,9 +679,22 @@ class GitHubApiClient(
             }
         }
         if (sections.isEmpty()) return "(No readable text logs found in workflow archive.)"
-        val combined = sections.joinToString("\n\n")
+        val perSectionBudget = ((maxChars - sections.size * 8) / sections.size).coerceAtLeast(300)
+        val combined = sections.joinToString("\n\n") { section ->
+            if (section.length <= perSectionBudget) {
+                section
+            } else {
+                val nl = section.indexOf('\n')
+                val header = if (nl in 0..200) section.substring(0, nl + 1) else ""
+                val body = section.removePrefix(header)
+                val bodyBudget = (perSectionBudget - header.length - 18).coerceAtLeast(100)
+                val headBudget = (bodyBudget / 3).coerceAtLeast(40)
+                val tailBudget = (bodyBudget - headBudget).coerceAtLeast(60)
+                header + body.take(headBudget) + "\n... (truncated)\n" + body.takeLast(tailBudget)
+            }
+        }
         return if (combined.length > maxChars) {
-            "... (truncated)\n" + combined.takeLast(maxChars)
+            combined.take(maxChars / 2) + "\n... (truncated)\n" + combined.takeLast(maxChars - maxChars / 2 - 18)
         } else {
             combined
         }

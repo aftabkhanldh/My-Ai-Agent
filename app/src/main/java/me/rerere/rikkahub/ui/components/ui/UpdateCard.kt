@@ -145,11 +145,19 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    Text(
-                        text = Instant.parse(info.publishedAt).toJavaInstant().toLocalDateTime(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    val formattedDate = remember(info.publishedAt) {
+                        runCatching {
+                            if (info.publishedAt.isBlank()) ""
+                            else Instant.parse(info.publishedAt).toJavaInstant().toLocalDateTime()
+                        }.getOrDefault("")
+                    }
+                    if (formattedDate.isNotBlank()) {
+                        Text(
+                            text = formattedDate,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     MarkdownBlock(
                         content = info.changelog,
                         modifier = Modifier
@@ -159,21 +167,31 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                         style = MaterialTheme.typography.bodyMedium
                     )
                     info.downloads.fastForEach { downloadItem ->
+                        val cardColors = if (downloadItem.isRecommended) {
+                            androidx.compose.material3.CardDefaults.outlinedCardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            )
+                        } else {
+                            androidx.compose.material3.CardDefaults.outlinedCardColors()
+                        }
                         OutlinedCard(
                             onClick = {
                                 downloadHandler(downloadItem)
                             },
+                            colors = cardColors,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             ListItem(
                                 headlineContent = {
-                                    Text(
-                                        text = downloadItem.name,
-                                    )
+                                    Text(text = downloadItem.name)
                                 },
                                 supportingContent = {
-                                    Text(
-                                        text = downloadItem.size
-                                    )
+                                    val note = when {
+                                        downloadItem.isRecommended -> "Recommended for this phone · ${downloadItem.size}"
+                                        !downloadItem.isCompatible -> "Different CPU ABI · ${downloadItem.size}"
+                                        else -> downloadItem.size
+                                    }
+                                    Text(text = note)
                                 },
                                 leadingContent = {
                                     Icon(

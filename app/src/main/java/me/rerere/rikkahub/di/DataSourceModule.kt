@@ -344,6 +344,10 @@ val dataSourceModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.github.CodespacesApiClient(okHttpClient = get())
+    }
+
+    single {
         me.rerere.rikkahub.data.connectors.ApiConnectorClient(okHttpClient = get())
     }
 }

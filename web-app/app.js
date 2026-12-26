@@ -1,4 +1,4 @@
-/* AI Coder — Standalone Web App (Zero Build Step, Vercel Ready)
+/* RUAK AGENT — Standalone Web App (Zero Build Step, Vercel Ready)
  * All chats/settings stay locally in IndexedDB/localStorage.
  * No backend server, no fake data, no dummy buttons.
  */
@@ -28,6 +28,9 @@ const state = {
   stagedByChat: new Map(), // chatId -> Map<path, change>
   reposCache: [],
   abortController: null,
+  renderRaf: null,
+  openReasoningIds: new Set(),
+  branchLoadSeq: 0,
 };
 
 function defaultSettings() {
@@ -220,28 +223,107 @@ function esc(str) {
     .replace(/"/g, "&quot;");
 }
 
-function renderMarkdown(md) {
-  const escaped = esc(md || "");
-  const blocks = [];
-  const withPlaceholders = escaped.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    const idx = blocks.length;
-    blocks.push(`<pre><code class="lang-${lang}">${code}</code></pre>`);
-    return `@@BLOCK_${idx}@@`;
+function formatInlineMarkdown(text) {
+  const inlineCodes = [];
+  const sentinel = `\u0000IC${Math.random().toString(36).slice(2, 8)}_`;
+  let out = text.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code>${code}</code>`);
+    return `${sentinel}${idx}\u0000`;
   });
-  let html = withPlaceholders
-    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+  out = out
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
-    .replace(/^### (.+)$/gm, "<h4>$1</h4>")
-    .replace(/^## (.+)$/gm, "<h3>$1</h3>")
-    .replace(/^# (.+)$/gm, "<h2>$1</h2>")
-    .replace(/\n{2,}/g, "</p><p>")
-    .replace(/\n/g, "<br>");
-  html = `<p>${html}</p>`;
-  blocks.forEach((b, i) => {
-    html = html.replace(`@@BLOCK_${i}@@`, b);
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  inlineCodes.forEach((html, idx) => {
+    out = out.replace(`${sentinel}${idx}\u0000`, () => html);
   });
-  return html;
+  return out;
+}
+
+function renderMarkdown(md) {
+  const escaped = esc(md || "").replace(/\r\n/g, "\n");
+  const blocks = [];
+  const sentinel = `\u0000CB${Math.random().toString(36).slice(2, 8)}_`;
+
+  const makeCodeBlock = (rawLang, code) => {
+    const lang = /^[\w-]+$/.test(rawLang || "") ? rawLang : "text";
+    const idx = blocks.length;
+    const body = code.replace(/\n$/, "");
+    blocks.push(
+      `<div class="code-block-wrap"><div class="code-block-head"><span>${esc(lang)}</span><button type="button" class="copy-code-btn">Copy</button></div><pre><code class="lang-${esc(lang)}">${body}</code></pre></div>`
+    );
+    return `\n${sentinel}${idx}\u0000\n`;
+  };
+
+  let withPlaceholders = escaped.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) =>
+    makeCodeBlock(lang, code)
+  );
+  // Handle an unclosed trailing code fence smoothly while streaming.
+  withPlaceholders = withPlaceholders.replace(/```([\w-]*)\n([\s\S]*)$/, (_, lang, code) =>
+    makeCodeBlock(lang, code)
+  );
+
+  const lines = withPlaceholders.split("\n");
+  const out = [];
+  let inList = false;
+  let paraLines = [];
+
+  const flushPara = () => {
+    if (!paraLines.length) return;
+    out.push(`<p>${paraLines.map((l) => formatInlineMarkdown(l)).join("<br>")}</p>`);
+    paraLines = [];
+  };
+  const closeList = () => {
+    if (!inList) return;
+    out.push("</ul>");
+    inList = false;
+  };
+
+  const blockLineRe = new RegExp(`^${sentinel}(\\d+)\\u0000$`);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const blockMatch = trimmed.match(blockLineRe);
+    if (blockMatch) {
+      flushPara();
+      closeList();
+      out.push(blocks[Number(blockMatch[1])]);
+      continue;
+    }
+    if (!trimmed) {
+      flushPara();
+      closeList();
+      continue;
+    }
+    const h3 = line.match(/^### (.+)$/);
+    const h2 = line.match(/^## (.+)$/);
+    const h1 = line.match(/^# (.+)$/);
+    const bq = line.match(/^&gt; ?(.*)$/);
+    const li = line.match(/^[-*] (.+)$/);
+    if (h3 || h2 || h1) {
+      flushPara();
+      closeList();
+      const tag = h3 ? "h4" : h2 ? "h3" : "h2";
+      out.push(`<${tag}>${formatInlineMarkdown((h3 || h2 || h1)[1])}</${tag}>`);
+    } else if (bq) {
+      flushPara();
+      closeList();
+      out.push(`<blockquote>${formatInlineMarkdown(bq[1])}</blockquote>`);
+    } else if (li) {
+      flushPara();
+      if (!inList) {
+        out.push("<ul>");
+        inList = true;
+      }
+      out.push(`<li>${formatInlineMarkdown(li[1])}</li>`);
+    } else {
+      closeList();
+      paraLines.push(line);
+    }
+  }
+  flushPara();
+  closeList();
+  return out.join("");
 }
 
 let toastTimer;
@@ -342,8 +424,8 @@ function getStagedMap(chatId) {
 }
 
 /* ---------- GitHub API ---------- */
-async function ghFetch(path, options = {}) {
-  const token = state.settings.github.token?.trim();
+async function ghFetch(path, options = {}, tokenOverride = null) {
+  const token = (tokenOverride ?? state.settings.github.token)?.trim();
   const base = (state.settings.github.apiBaseUrl || "https://api.github.com").trim().replace(/\/+$/, "");
   if (!token) throw new Error("GitHub token not configured.");
   const resp = await fetch(`${base}${path}`, {
@@ -533,7 +615,7 @@ async function runGitHubTool(chat, toolName, args) {
     if (!baseText.includes(args.old_text)) {
       return JSON.stringify({ error: `old_text not found in ${p}` });
     }
-    const newText = baseText.replace(args.old_text, args.new_text);
+    const newText = baseText.replace(args.old_text, () => args.new_text);
     const orig = staged.has(p) ? staged.get(p).originalContent : baseText;
     const d = computeSimpleDiff(orig, newText, p);
     staged.set(p, {
@@ -579,19 +661,26 @@ async function runGitHubTool(chat, toolName, args) {
 }
 
 /* ---------- Provider Streaming ---------- */
-function parseHeadersJson(raw) {
+function parseHeadersJson(raw, strict = false) {
   if (!raw || !raw.trim()) return {};
+  let parsed;
   try {
-    return JSON.parse(raw);
-  } catch {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    if (strict) throw new Error(`Invalid Headers JSON: ${err.message}`);
     return {};
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (strict) throw new Error('Headers JSON must be a JSON object, e.g. {"X-Key":"value"}');
+    return {};
+  }
+  return parsed;
 }
 
 async function streamChatTurn(provider, chat, assistantMsg, onUpdate, signal) {
   const model = state.settings.modelId;
   const sysPrompt = buildSystemPrompt(chat);
-  const customHeaders = parseHeadersJson(provider.customHeaders);
+  const customHeaders = parseHeadersJson(provider.customHeaders, true);
   const useTools = Boolean(chat.githubRepo && chat.agentMode && state.settings.github.token);
 
   if (provider.type === "openai") {
@@ -672,8 +761,13 @@ async function streamOpenAI(provider, model, sysPrompt, chat, assistantMsg, cust
     let buffer = "";
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      if (done) {
+        buffer += decoder.decode();
+        if (!buffer.trim()) break;
+        buffer += "\n";
+      } else {
+        buffer += decoder.decode(value, { stream: true });
+      }
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
       for (const line of lines) {
@@ -712,6 +806,7 @@ async function streamOpenAI(provider, model, sysPrompt, chat, assistantMsg, cust
         }
         onUpdate();
       }
+      if (done) break;
     }
 
     if (!toolCalls.size) break;
@@ -814,11 +909,25 @@ async function streamGemini(provider, model, sysPrompt, chat, assistantMsg, cust
   const base = provider.baseUrl.replace(/\/+$/, "");
   const url = `${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(provider.apiKey)}`;
   const contents = chat.messages
-    .filter((m) => m !== assistantMsg)
-    .map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }],
-    }));
+    .filter((m) => m !== assistantMsg && (m.role === "user" || m.role === "assistant"))
+    .map((m) => {
+      const parts = [];
+      if (m.role === "user" && m.attachments?.length) {
+        for (const a of m.attachments) {
+          if (a.type.startsWith("image/") && a.dataUrl) {
+            const [, b64] = a.dataUrl.split(",");
+            if (b64) parts.push({ inlineData: { mimeType: a.type, data: b64 } });
+          } else {
+            parts.push({ text: `[Attached file: ${a.name}]\n${a.text || "(binary attachment)"}` });
+          }
+        }
+      }
+      parts.push({ text: m.content || "" });
+      return {
+        role: m.role === "assistant" ? "model" : "user",
+        parts,
+      };
+    });
   const resp = await fetch(url, {
     method: "POST",
     signal,
@@ -850,8 +959,14 @@ async function streamGemini(provider, model, sysPrompt, chat, assistantMsg, cust
       } catch {
         continue;
       }
-      const txt = j.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
-      if (txt) assistantMsg.content += txt;
+      for (const part of j.candidates?.[0]?.content?.parts || []) {
+        if (!part.text) continue;
+        if (part.thought) {
+          assistantMsg.reasoning = (assistantMsg.reasoning || "") + part.text;
+        } else {
+          assistantMsg.content += part.text;
+        }
+      }
       if (j.usageMetadata) {
         assistantMsg.usage = {
           promptTokens: j.usageMetadata.promptTokenCount || 0,
@@ -918,6 +1033,14 @@ function updateRepoStrip() {
   $("diffCount").textContent = String(count);
 }
 
+function scheduleRenderActiveChat() {
+  if (state.renderRaf != null) return;
+  state.renderRaf = requestAnimationFrame(() => {
+    state.renderRaf = null;
+    renderActiveChat();
+  });
+}
+
 function renderActiveChat() {
   const chat = getActiveChat();
   const provider = getActiveProvider();
@@ -931,6 +1054,8 @@ function renderActiveChat() {
   updateRepoStrip();
 
   const container = $("messages");
+  const shouldAutoScroll =
+    container.scrollHeight - container.scrollTop - container.clientHeight < 120;
   if (!chat || !chat.messages.length) {
     container.innerHTML = "";
     const empty = createEmptyStateNode();
@@ -950,16 +1075,48 @@ function renderActiveChat() {
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
     if (m.reasoning) {
-      bubble.innerHTML += `<details class="reasoning-box"><summary>Reasoning</summary><div>${renderMarkdown(m.reasoning)}</div></details>`;
+      const det = document.createElement("details");
+      det.className = "reasoning-box";
+      det.open = state.openReasoningIds.has(m.id);
+      det.innerHTML = `<summary>Reasoning</summary><div>${renderMarkdown(m.reasoning)}</div>`;
+      det.ontoggle = () => {
+        if (det.open) state.openReasoningIds.add(m.id);
+        else state.openReasoningIds.delete(m.id);
+      };
+      bubble.appendChild(det);
     }
     if (m.toolLogs?.length) {
       for (const tl of m.toolLogs) {
-        bubble.innerHTML += `<div class="tool-card"><div class="tool-card-head"><span>Tool: ${esc(tl.name)}</span></div><div class="muted">${esc(tl.result)}</div></div>`;
+        const card = document.createElement("div");
+        card.className = "tool-card";
+        card.innerHTML = `<div class="tool-card-head"><span>Tool: ${esc(tl.name)}</span></div><div class="muted">${esc(tl.result)}</div>`;
+        bubble.appendChild(card);
       }
     }
-    bubble.innerHTML += m.role === "user" ? `<p>${esc(m.content).replace(/\n/g, "<br>")}</p>` : renderMarkdown(m.content || (m.streaming ? "…" : ""));
+    const contentWrap = document.createElement("div");
+    contentWrap.innerHTML =
+      m.role === "user"
+        ? `<p>${esc(m.content).replace(/\n/g, "<br>")}</p>`
+        : renderMarkdown(m.content || (m.streaming ? "…" : ""));
+    bubble.appendChild(contentWrap);
     if (m.attachments?.length) {
-      bubble.innerHTML += `<div class="muted" style="margin-top:6px;">Attachments: ${m.attachments.map((a) => esc(a.name)).join(", ")}</div>`;
+      const attWrap = document.createElement("div");
+      attWrap.className = "msg-attachments";
+      for (const a of m.attachments) {
+        if (a.type?.startsWith("image/") && a.dataUrl) {
+          const img = document.createElement("img");
+          img.className = "msg-att-img";
+          img.src = a.dataUrl;
+          img.alt = a.name || "attachment";
+          attWrap.appendChild(img);
+        } else {
+          const chip = document.createElement("span");
+          chip.className = "att-chip";
+          chip.textContent = a.name || "file";
+          attWrap.appendChild(chip);
+        }
+      }
+      bubble.appendChild(attWrap);
     }
     el.appendChild(bubble);
 
@@ -979,15 +1136,21 @@ function renderActiveChat() {
     }
     const copyBtn = document.createElement("button");
     copyBtn.textContent = "Copy";
-    copyBtn.onclick = () => {
-      navigator.clipboard?.writeText(m.content || "");
-      toast("Copied");
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(m.content || "");
+        toast("Copied");
+      } catch {
+        toast("Copy blocked by browser");
+      }
     };
     meta.appendChild(copyBtn);
     el.appendChild(meta);
     container.appendChild(el);
   }
-  container.scrollTop = container.scrollHeight;
+  if (shouldAutoScroll || !chat.messages.some((m) => m.streaming)) {
+    container.scrollTop = container.scrollHeight;
+  }
   $("chatCostBadge").textContent = pricedCount > 0
     ? `${formatTokens(totalTok)} tok · ${formatUsd(totalUsd)}`
     : `${formatTokens(totalTok)} tok`;
@@ -997,13 +1160,16 @@ function createEmptyStateNode() {
   const wrap = document.createElement("div");
   wrap.className = "empty-state";
   wrap.innerHTML = `
-    <div class="empty-badge">AI Coder Web</div>
+    <div class="banner-frame">
+      <img class="hero-banner" src="./assets/ruak-banner.png" alt="RUAK AGENT banner">
+    </div>
+    <div class="empty-badge">RUAK AGENT Web</div>
     <h2>Build, inspect diffs, and fix CI from anywhere.</h2>
-    <p>Bring your own OpenAI-compatible, Anthropic, or Gemini API key and GitHub PAT. Everything runs directly in your browser — no backend server, no fake data.</p>
+    <p>Bring your own OpenAI-compatible, Anthropic, or Gemini API key and GitHub PAT. Runs directly in your browser — no backend server, no fake data. Cloud Agents (Codespaces, agy, Claude Code, Codex) and Bedrock run in the Android app.</p>
     <div class="quick-grid">
       <button class="quick-card" id="dynQuickSetup"><strong>1. Configure Provider</strong><span>Add API key, base URL, headers &amp; model</span></button>
       <button class="quick-card" id="dynQuickGh"><strong>2. Connect GitHub</strong><span>Attach repo, feature branch &amp; Actions</span></button>
-      <button class="quick-card" id="dynQuickLimits"><strong>Browser Limitations</strong><span>See what runs on Web vs Android APK</span></button>
+      <button class="quick-card" id="dynQuickLimits"><strong>Web vs Android</strong><span>See real browser limits honestly</span></button>
     </div>`;
   wrap.querySelector("#dynQuickSetup").onclick = () => openSettings("providersTab");
   wrap.querySelector("#dynQuickGh").onclick = () => openModal("githubModal");
@@ -1090,7 +1256,7 @@ async function sendMessage() {
       provider,
       chat,
       assistantMsg,
-      () => renderActiveChat(),
+      () => scheduleRenderActiveChat(),
       state.abortController.signal
     );
   } catch (err) {
@@ -1120,8 +1286,20 @@ function renderAttachments() {
   state.attachments.forEach((a, idx) => {
     const chip = document.createElement("span");
     chip.className = "att-chip";
-    chip.innerHTML = `${esc(a.name)} <button aria-label="Remove">✕</button>`;
-    chip.querySelector("button").onclick = () => {
+    if (a.type?.startsWith("image/") && a.dataUrl) {
+      const thumb = document.createElement("img");
+      thumb.className = "att-thumb";
+      thumb.src = a.dataUrl;
+      thumb.alt = a.name;
+      chip.appendChild(thumb);
+    }
+    const label = document.createElement("span");
+    label.textContent = a.name;
+    const rm = document.createElement("button");
+    rm.setAttribute("aria-label", "Remove");
+    rm.textContent = "✕";
+    chip.append(label, rm);
+    rm.onclick = () => {
       state.attachments.splice(idx, 1);
       renderAttachments();
     };
@@ -1159,6 +1337,14 @@ function renderProvidersList() {
       </div>`;
     card.querySelectorAll("input,select").forEach((inp) => {
       inp.onchange = () => {
+        if (inp.dataset.k === "customHeaders" && inp.value.trim()) {
+          try {
+            parseHeadersJson(inp.value, true);
+          } catch (err) {
+            toast(err.message);
+            return;
+          }
+        }
         p[inp.dataset.k] = inp.value;
         if (inp.dataset.k === "type") {
           const defUrl =
@@ -1390,8 +1576,31 @@ function bindEvents() {
     const chat = getActiveChat();
     if (!chat) return;
     chat.agentMode = e.target.checked;
+    const provider = getActiveProvider();
+    if (chat.agentMode && provider && provider.type !== "openai") {
+      toast("GitHub tool calling on web currently supports OpenAI-compatible providers only.");
+    }
     await dbSaveConversation(chat);
   };
+
+  $("messages").addEventListener("click", async (e) => {
+    const btn = e.target.closest(".copy-code-btn");
+    if (!btn) return;
+    const code = btn.closest(".code-block-wrap")?.querySelector("code")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(code);
+      btn.textContent = "Copied";
+      setTimeout(() => { btn.textContent = "Copy"; }, 1400);
+    } catch {
+      toast("Copy blocked by browser");
+    }
+  });
+
+  document.querySelectorAll("dialog.modal").forEach((dlg) => {
+    dlg.addEventListener("click", (e) => {
+      if (e.target === dlg) dlg.close();
+    });
+  });
 
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.onclick = () => $(btn.dataset.close).close();
@@ -1471,7 +1680,7 @@ function bindEvents() {
     box.textContent = "Sending request…";
     try {
       const method = $("restMethod").value;
-      const headers = parseHeadersJson($("restHeaders").value);
+      const headers = parseHeadersJson($("restHeaders").value, true);
       const opts = { method, headers };
       if (["POST", "PUT", "PATCH"].includes(method) && $("restBody").value.trim()) {
         opts.body = $("restBody").value;
@@ -1492,19 +1701,23 @@ function bindEvents() {
       note: "API keys and GitHub tokens are intentionally excluded.",
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "ai-coder-web-chats.json";
+    a.href = url;
+    a.download = "ruak-agent-web-chats.json";
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   $("refreshPricingBtn").onclick = () => fetchModelsDevPricing(true);
 
   $("ghVerifyBtn").onclick = async () => {
     const token = $("ghTokenInput").value.trim();
     if (!token) return toast("Enter a GitHub PAT first.");
-    state.settings.github.token = token;
     try {
-      const user = await ghFetch("/user");
+      const user = await ghFetch("/user", {}, token);
+      state.settings.github.token = token;
       state.settings.github.login = user.login;
       state.settings.github.name = user.name || user.login;
       saveSettings();
@@ -1592,6 +1805,8 @@ function bindEvents() {
           <button class="primary-btn" id="dynCreatePrBtn">Create PR → ${esc(chat.githubBaseBranch || "main")}</button>
         </div>`;
       box.querySelector("#dynCreatePrBtn").onclick = async () => {
+        const prBtn = box.querySelector("#dynCreatePrBtn");
+        prBtn.disabled = true;
         const prTitle = box.querySelector("#dynPrTitle").value.trim() || msg;
         try {
           const [owner, name] = chat.githubRepo.split("/");
@@ -1599,14 +1814,21 @@ function bindEvents() {
             method: "POST",
             body: JSON.stringify({
               title: prTitle,
-              body: `Created from AI Coder Web (${commit.sha.slice(0, 8)}).`,
+              body: `Created from RUAK AGENT Web (${commit.sha.slice(0, 8)}).`,
               head: chat.githubBranch,
               base: chat.githubBaseBranch || "main",
             }),
           });
-          box.innerHTML += `<div style="margin-top:8px;">Opened <strong>PR #${pr.number}</strong>. <a class="link-btn" href="${esc(pr.html_url)}" target="_blank" rel="noopener">Open PR on GitHub ↗</a></div>`;
+          const prBtn = box.querySelector("#dynCreatePrBtn");
+          if (prBtn) prBtn.disabled = true;
+          const note = document.createElement("div");
+          note.style.marginTop = "8px";
+          note.innerHTML = `Opened <strong>PR #${pr.number}</strong>. <a class="link-btn" href="${esc(pr.html_url)}" target="_blank" rel="noopener noreferrer">Open PR on GitHub ↗</a>`;
+          box.appendChild(note);
           toast(`Opened PR #${pr.number}`);
         } catch (err) {
+          const prBtn = box.querySelector("#dynCreatePrBtn");
+          if (prBtn) prBtn.disabled = false;
           toast(err.message);
         }
       };
@@ -1622,7 +1844,14 @@ async function openGitHubModal() {
   $("ghTokenInput").value = state.settings.github.token || "";
   openModal("githubModal");
   if (state.settings.github.token && state.settings.github.login) {
-    await loadGhReposUI();
+    try {
+      await loadGhReposUI();
+    } catch (err) {
+      const box = $("ghAccountBox");
+      box.classList.remove("hidden");
+      box.textContent = `Could not load repos: ${err.message}`;
+      toast(err.message);
+    }
   }
 }
 
@@ -1643,12 +1872,21 @@ async function loadGhReposUI() {
 }
 
 async function loadGhBranchesUI(repoFullName, preferredBranch) {
-  const [owner, name] = repoFullName.split("/");
-  const branches = await ghFetch(`/repos/${owner}/${name}/branches?per_page=100`);
+  const seq = ++state.branchLoadSeq;
   const sel = $("ghBranchSelect");
-  sel.innerHTML = branches.map((b) => `<option value="${esc(b.name)}">${esc(b.name)}</option>`).join("");
-  if (preferredBranch && branches.some((b) => b.name === preferredBranch)) {
-    sel.value = preferredBranch;
+  sel.innerHTML = `<option value="">Loading branches…</option>`;
+  const [owner, name] = repoFullName.split("/");
+  try {
+    const branches = await ghFetch(`/repos/${owner}/${name}/branches?per_page=100`);
+    if (seq !== state.branchLoadSeq) return;
+    sel.innerHTML = branches.map((b) => `<option value="${esc(b.name)}">${esc(b.name)}</option>`).join("");
+    if (preferredBranch && branches.some((b) => b.name === preferredBranch)) {
+      sel.value = preferredBranch;
+    }
+  } catch (err) {
+    if (seq !== state.branchLoadSeq) return;
+    sel.innerHTML = "";
+    toast(`Failed to load branches: ${err.message}`);
   }
 }
 

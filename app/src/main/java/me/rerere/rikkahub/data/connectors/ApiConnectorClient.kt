@@ -35,14 +35,30 @@ class ApiConnectorClient(
         val startNanos = System.nanoTime()
         client.newCall(request).execute().use { response ->
             val latencyMs = (System.nanoTime() - startNanos) / 1_000_000L
-            val rawBytes = response.body.bytes()
-            val truncated = rawBytes.size > MAX_RESPONSE_BYTES
-            val text = String(
-                rawBytes,
-                0,
-                minOf(rawBytes.size, MAX_RESPONSE_BYTES),
-                StandardCharsets.UTF_8,
-            )
+            val (rawBytes, truncated) = response.body.byteStream().use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                var hitLimit = false
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    val remaining = MAX_RESPONSE_BYTES - total
+                    if (remaining <= 0) {
+                        hitLimit = true
+                        break
+                    }
+                    val toWrite = minOf(read, remaining)
+                    out.write(buf, 0, toWrite)
+                    total += toWrite
+                    if (toWrite < read) {
+                        hitLimit = true
+                        break
+                    }
+                }
+                out.toByteArray() to hitLimit
+            }
+            val text = String(rawBytes, StandardCharsets.UTF_8)
             val redacted = SensitiveDataRedactor.redactText(text) ?: text
             ApiConnectorResponse(
                 statusCode = response.code,

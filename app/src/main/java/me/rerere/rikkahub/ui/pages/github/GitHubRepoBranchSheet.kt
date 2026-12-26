@@ -93,7 +93,13 @@ fun GitHubRepoBranchSheet(
         repoError = null
         scope.launch {
             runCatching {
-                gitHubClient.listRepos(gitHubConfig, page = 1, perPage = 100)
+                val all = mutableListOf<GitHubRepo>()
+                for (page in 1..3) {
+                    val batch = gitHubClient.listRepos(gitHubConfig, page = page, perPage = 100)
+                    all.addAll(batch)
+                    if (batch.size < 100) break
+                }
+                all
             }.onSuccess { list ->
                 repos = list
                 if (selectedRepo == null && !currentRepo.isNullOrBlank()) {
@@ -108,11 +114,14 @@ fun GitHubRepoBranchSheet(
 
     fun loadBranchesFor(repo: GitHubRepo) {
         val ref = GitHubRepoRef.parse(repo.fullName) ?: return
+        val expectedRepo = repo.fullName
+        branches = emptyList()
         loadingBranches = true
         scope.launch {
             runCatching {
                 gitHubClient.listBranches(gitHubConfig, ref)
             }.onSuccess { list ->
+                if (selectedRepo?.fullName != expectedRepo) return@onSuccess
                 branches = list
                 if (selectedBranch.isBlank() || list.none { it.name == selectedBranch }) {
                     selectedBranch = if (repo.fullName == currentRepo && !currentBranch.isNullOrBlank()) {
@@ -122,9 +131,13 @@ fun GitHubRepoBranchSheet(
                     }
                 }
             }.onFailure { err ->
-                toaster.show(err.message ?: "Failed to load branches", type = ToastType.Error)
+                if (selectedRepo?.fullName == expectedRepo) {
+                    toaster.show(err.message ?: "Failed to load branches", type = ToastType.Error)
+                }
             }
-            loadingBranches = false
+            if (selectedRepo?.fullName == expectedRepo) {
+                loadingBranches = false
+            }
         }
     }
 
@@ -380,7 +393,7 @@ fun GitHubRepoBranchSheet(
                         OutlinedTextField(
                             value = newBranchName,
                             onValueChange = { newBranchName = it },
-                            label = { Text("New branch from ${activeRepo.defaultBranch}") },
+                            label = { Text("New branch from ${selectedBranch.ifBlank { activeRepo.defaultBranch }}") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
