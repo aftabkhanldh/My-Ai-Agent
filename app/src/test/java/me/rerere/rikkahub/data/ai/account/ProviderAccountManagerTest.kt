@@ -83,6 +83,7 @@ class ProviderAccountManagerTest {
         val store = SettingsStore(
             PreferenceDataStoreFactory.create(scope = storeScope) { File(temp.root, "settings.preferences_pb") },
             storeScope,
+            me.rerere.rikkahub.data.datastore.TestSecretCodec,
         )
         store.awaitLoaded()
         store.update { it.copy(providers = it.providers + provider) }
