@@ -74,7 +74,11 @@ internal fun WorkspaceSelectSheet(
                     selected = assistant.workspaceId == null,
                     onClick = { onSelect(null) },
                 )
-                workspaces.forEach { workspace ->
+                val localLinuxSupported = androidx.compose.runtime.remember {
+                    me.rerere.rikkahub.utils.DeviceAbi.isLocalLinuxSupported()
+                }
+                val visibleWorkspaces = if (localLinuxSupported) workspaces else workspaces.filter { it.isSsh() }
+                visibleWorkspaces.forEach { workspace ->
                     WorkspaceSelectRow(
                         title = workspace.name,
                         status = workspace.statusLabel(),

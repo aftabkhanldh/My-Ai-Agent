@@ -222,6 +222,9 @@ class WorkspaceTerminalSessionManager internal constructor(
                 workspaceRepository.openSshShell(workspace, columns, rows)
             }
         } else {
+            if (!me.rerere.rikkahub.utils.DeviceAbi.isLocalLinuxSupported()) {
+                error("Local PRoot Linux terminal requires a 64-bit device. Use SSH or Cloud Agents instead.")
+            }
             workspaceManager.terminalLaunch(
                 root = workspace.root,
                 shellCompatibilityMode = workspace.shellCompatibilityMode,

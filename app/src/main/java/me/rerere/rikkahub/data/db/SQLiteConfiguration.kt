@@ -14,10 +14,19 @@ private const val TAG = "SQLiteConfiguration"
 internal object SQLiteConfiguration {
     const val DATABASE_NAME = "rikka_hub"
 
+    fun hasLibSimple(context: Context): Boolean {
+        val dir = context.applicationInfo.nativeLibraryDir ?: return false
+        return java.io.File(dir, "libsimple.so").exists()
+    }
+
     fun configure(context: Context, configuration: SQLiteDatabaseConfiguration): SQLiteDatabaseConfiguration {
-        configuration.customExtensions.add(
-            SQLiteCustomExtension(context.applicationInfo.nativeLibraryDir + "/libsimple", null)
-        )
+        if (hasLibSimple(context)) {
+            configuration.customExtensions.add(
+                SQLiteCustomExtension(context.applicationInfo.nativeLibraryDir + "/libsimple", null)
+            )
+        } else {
+            Log.w(TAG, "libsimple.so not found in ${context.applicationInfo.nativeLibraryDir}; using built-in FTS5 tokenizer fallback")
+        }
         return configuration
     }
 

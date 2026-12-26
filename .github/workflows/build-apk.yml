@@ -107,34 +107,44 @@ jobs:
       - name: Build signed Release APK
         run: ./gradlew assembleGithubRelease --stacktrace
 
-      - name: Stage release assets
+      - name: Stage and verify release assets
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
+          ls -lh app/build/outputs/apk/github/release/
+          bash scripts/verify-armv7-apk.sh app/build/outputs/apk/github/release
           mkdir -p dist
+          for f in app/build/outputs/apk/github/release/*-armeabi-v7a-release.apk; do
+            [ -f "$f" ] && cp "$f" "dist/ruak-agent-${TAG}-armeabi-v7a.apk"
+          done
           for f in app/build/outputs/apk/github/release/*-arm64-v8a-release.apk; do
-            [ -f "$f" ] && cp "$f" "dist/ai-coder-${TAG}-arm64-v8a.apk"
+            [ -f "$f" ] && cp "$f" "dist/ruak-agent-${TAG}-arm64-v8a.apk"
           done
           for f in app/build/outputs/apk/github/release/*-universal-release.apk; do
-            [ -f "$f" ] && cp "$f" "dist/ai-coder-${TAG}-universal.apk"
+            [ -f "$f" ] && cp "$f" "dist/ruak-agent-${TAG}-universal.apk"
           done
           if [ -f app/build/outputs/mapping/githubRelease/mapping.txt ]; then
             cp app/build/outputs/mapping/githubRelease/mapping.txt "dist/mapping-${TAG}.txt"
           fi
           ls -lh dist
+          test -f "dist/ruak-agent-${TAG}-armeabi-v7a.apk" || { echo "::error::Missing staged armeabi-v7a release APK!"; exit 1; }
+          test -f "dist/ruak-agent-${TAG}-arm64-v8a.apk" || { echo "::error::Missing staged arm64-v8a release APK!"; exit 1; }
+          test -f "dist/ruak-agent-${TAG}-universal.apk" || { echo "::error::Missing staged universal release APK!"; exit 1; }
+          bash scripts/verify-armv7-apk.sh dist
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "AI Coder ${{ steps.meta.outputs.tag }}"
+          name: "RUAK AGENT ${{ steps.meta.outputs.tag }}"
           prerelease: ${{ inputs.prerelease }}
           generate_release_notes: true
           body: |
-            Signed release build from commit `${{ github.sha }}`.
+            Signed **RUAK AGENT** release build from commit `${{ github.sha }}`.
 
-            - **arm64-v8a APK** (recommended for almost all modern Android phones)
-            - **universal APK** (fallback for older/x86 devices)
+            - **armeabi-v7a APK** (for 32-bit ARM Android phones)
+            - **arm64-v8a APK** (for 64-bit ARM Android phones)
+            - **universal APK** (fallback for other/x86 devices)
           files: dist/*
 
       - name: Cleanup signing credentials

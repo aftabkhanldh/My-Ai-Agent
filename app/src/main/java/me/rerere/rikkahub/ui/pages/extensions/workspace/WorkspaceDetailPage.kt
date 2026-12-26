@@ -216,7 +216,10 @@ fun WorkspaceDetailPage(id: String) {
                     IconButton(onClick = { vm.refresh() }) {
                         Icon(HugeIcons.Refresh01, contentDescription = null)
                     }
-                    if (state.workspace?.supportsTerminal() == true) {
+                    val canOpenTerminal = state.workspace?.let { ws ->
+                        ws.supportsTerminal() && (ws.isSsh() || me.rerere.rikkahub.utils.DeviceAbi.isLocalLinuxSupported())
+                    } == true
+                    if (canOpenTerminal) {
                         IconButton(onClick = { navController.navigate(Screen.WorkspaceTerminal(id)) }) {
                             Icon(HugeIcons.ComputerTerminal01, contentDescription = null)
                         }
@@ -434,9 +437,10 @@ private fun WorkspaceBasicPage(
     onStorageMountsChange: (List<WorkspaceStorageMount>) -> Unit,
     onEditSsh: () -> Unit,
 ) {
+    val localLinuxSupported = remember { me.rerere.rikkahub.utils.DeviceAbi.isLocalLinuxSupported() }
     val shellStatus = workspace?.shellStatus
-    // 加载完成前按本地工作区展示
-    val hasRootfs = workspace?.capabilities()?.rootfs ?: true
+    val hasRootfs = (workspace?.capabilities()?.rootfs ?: false) && localLinuxSupported
+    val isUnsupportedLocal = workspace != null && !workspace.isSsh() && !localLinuxSupported
     val installing = installProgress != null || shellStatus == WorkspaceShellStatus.INSTALLING.name
     val rootfsReady = shellStatus == WorkspaceShellStatus.READY.name
     val installButtonText = when {
@@ -466,6 +470,20 @@ private fun WorkspaceBasicPage(
                         headlineContent = { Text(stringResource(R.string.workspace_detail_shell_status)) },
                         leadingContent = { CardGroupIcon(HugeIcons.ComputerTerminal01) },
                         trailingContent = { ShellStatusBadge(shellStatus) },
+                    )
+                }
+            }
+        }
+
+        if (isUnsupportedLocal) {
+            item {
+                CardGroup(title = { Text("32-bit Device Notice") }) {
+                    item(
+                        leadingContent = { CardGroupIcon(HugeIcons.CloudServer) },
+                        headlineContent = { Text("Local PRoot Linux unavailable") },
+                        supportingContent = {
+                            Text("PRoot binaries are 64-bit only. Use an SSH workspace or Cloud Agents (Codespaces) on this phone.")
+                        },
                     )
                 }
             }

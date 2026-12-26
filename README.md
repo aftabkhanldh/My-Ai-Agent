@@ -1,43 +1,57 @@
-# AI Coder (Personal AI Coding App & Web Studio)
+<p align="center">
+  <img src="./docs/assets/ruak-banner.png" alt="RUAK AGENT banner" width="100%">
+</p>
 
-A native Android (Kotlin + Jetpack Compose, Material 3 Expressive) personal AI coding app forked from RikkaHub, paired with a standalone zero-build **Vercel-ready Web App** in [`web-app/`](./web-app/).
+# RUAK AGENT
 
-> **Final app name & icon pending:** Currently uses temporary branding `AI Coder` with stable `applicationId = "com.aftabkhanldh.aicoder"` so future updates install cleanly over earlier builds.
+A native Android (Kotlin + Jetpack Compose, Material 3 Expressive) personal AI coding lab built from a RikkaHub fork, with **first-class 32-bit (`armeabi-v7a`) Android support**, **GitHub Codespaces Cloud Agents**, and a standalone zero-build **Vercel-ready Web App** in [`web-app/`](./web-app/).
 
-## What's Included
+- **App Name:** `RUAK AGENT`
+- **Application ID:** `com.aftabkhanldh.aicoder` (kept stable so updates install cleanly over previous builds)
+- **Theme:** Obsidian Dark (`#0b0d19` background, `#94A8FF` primary, `#E2CCA0` champagne accent)
 
-### Android App (`app/`, `ai/`, `common/`, `search/`, `speech/`, etc.)
-- **Chat & Attachments:** Streaming responses, branching/edit/regenerate history (local Room DB), file/image/audio upload.
-- **Multi-Provider AI:** OpenAI-compatible, Anthropic Claude, Google Gemini, **AWS Bedrock** (Converse + ConverseStream, IAM SigV4 & Bearer API key, region, optional custom endpoint, thinking budget, prompt caching), custom base URLs & headers.
-- **Controls:** Model picker, reasoning effort, temperature, system prompt (global & per-chat).
-- **Real Token & Cost Tracking:** Live `models.dev` pricing (330 providers, 10k+ models) + custom per-model USD/1M overrides. Tracks per-message, per-chat, and per-provider totals. Unknown models honestly show `Price not set` / `—` (never fake `$0.00`).
-- **GitHub Integration & Safe Coding Agent:**
-  - Encrypted PAT (Android Keystore) with live verification & scope display.
-  - Repo & branch picker + feature branch creation.
-  - Coding Agent tools: repo info, branches, create branch, list/read/search files, stage edits/new/delete locally, unified diff preview (`DiffView`).
-  - **Safety hard-blocks:** Direct commits to `main`/`master`/`trunk`/default/protected branches are hard-blocked; staged edits are scanned for secrets before commit; commit, PR, and branch creation **always require explicit user approval**.
-  - **GitHub Actions Viewer:** Browse workflow runs, inspect jobs/failed steps, view redacted failure logs, and send failures straight to the AI agent to fix.
-- **MCP & Third-Party REST API Connectors:**
-  - Streamable HTTP & SSE MCP servers using the shared proxy-aware, log-redacted `OkHttpClient` + OAuth Disconnect control.
-  - Custom REST API connectors (`Settings → API Connectors`) with Bearer/Header/Basic auth, `{param}` path templating, JSON Schema parameters, per-tool approval toggle, and live redacted Test Request.
-- **Security & Zero Firebase:**
-  - Firebase & `google-services.json` completely removed (no telemetry).
-  - Secrets encrypted at rest via Android Keystore (`SecretCipher`).
-  - `SensitiveDataRedactor` strips secrets from debug logs, backups (`BackupManager`), and Actions logs.
-  - `android:allowBackup="false"`.
+## Navigation
+Bottom navigation bar with smooth MD3 Expressive animations:
+1. **Chat** — Streaming conversations, branching/edit/regenerate history, attachments, real token/cost tracking
+2. **GitHub** — Account status, repo/branch picker, Actions runs & failure logs, quick jump into Coding Chat
+3. **Agents** — Cloud Agents running inside **GitHub Codespaces** across three sections:
+   - **Antigravity (`agy`)** — Official remote Google sign-in flow opened in Chrome Custom Tab
+   - **Claude Code** — Amazon Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK` from Codespaces secrets)
+   - **Codex CLI** — Built-in `amazon-bedrock-runtime` provider with supported OpenAI models (`web_search = "disabled"`)
+4. **Settings** — Providers (including AWS Bedrock), models, MCP, API connectors, SSH workspaces, theme, backups, updater
 
-### Standalone Web App (`web-app/` — Vercel Ready)
-Pure `index.html`, `styles.css`, and vanilla ES-module `app.js` with zero build step. Deploy on Vercel by setting **Root Directory** to `web-app`. See [`web-app/README.md`](./web-app/README.md) for the exact list of what works in the browser vs Android-only capabilities (hardware Keystore, direct AWS Bedrock SigV4, CORS-blocked APIs/Actions ZIP logs, PRoot/SSH/phone tools, background streaming).
+## 32-Bit Android (`armeabi-v7a`) Support
+- `armeabi-v7a` is enabled in both `ndk.abiFilters` and `splits.abi` (`app/build.gradle.kts`).
+- `libsimple.so` is compiled from official `wangfenjin/simple` `v0.7.1` source via [`scripts/build-libsimple-armv7.sh`](./scripts/build-libsimple-armv7.sh) and bundled at `app/src/main/jniLibs/armeabi-v7a/libsimple.so`.
+- Safe FTS5 fallback: if `libsimple.so` is ever unavailable at runtime, `MessageFtsManager` automatically switches/rebuilds to SQLite's built-in `unicode61` tokenizer and `snippet()` instead of crashing.
+- Every native AAR dependency (`libsqlite3x.so`, `libquickjs.so`, `camera-core`, `datastore-core`, `graphics-path`, `:workspace`, `:terminal`) ships `armeabi-v7a`.
+- PRoot local Linux workspaces are 64-bit only and automatically hidden on 32-bit devices; **SSH workspaces stay available**.
+- CI and Release workflows run `unzip -l` checks verifying all 5 required `.so` files exist inside `lib/armeabi-v7a/` of the APK.
+- In-app updater (`UpdateChecker` + `DeviceAbi`) highlights and prioritizes the APK matching the phone's CPU ABI and warns on incompatible ABIs.
 
-> **Note:** The repository's existing `web/` folder is an active Android Gradle library module (`:web`) built from `web-ui/`. The static Vercel app intentionally lives in `web-app/` so Android builds stay completely clean.
+## Cloud Agents & Codespaces Connectivity
+GitHub Codespaces does **not** expose plain TCP port 22 directly (it tunnels SSH through Dev Tunnels WebSocket/MsgPack), so raw JSch cannot connect directly to a Codespace. Instead:
+- The repo includes [`.devcontainer/`](./.devcontainer/) (`devcontainer.json`, `setup.sh`, `start-terminal.sh`) which installs `tmux`, `ttyd`, `agy`, Claude Code, and Codex CLI (`@openai/codex@latest`).
+- `ttyd` binds **only to `127.0.0.1:7681`** inside the Codespace, and port `7681` is forwarded as **private** (`visibility: "private"`).
+- The Android app creates/starts/stops/deletes Codespaces via GitHub REST API and opens the private terminal or Codespace Web URL in a **Chrome Custom Tab** protected by your GitHub session cookie.
+- For a raw native terminal (`SshTerminalTransport`), use **Settings → Workspaces → Add SSH Server** with your own SSH host.
+- **No secrets in code, logs, or repo:** Bedrock keys live only in your personal GitHub **Codespaces Secrets**.
 
-## GitHub Actions Builds
-- **`.github/workflows/ci.yml`** — Runs unit tests across all modules + builds `githubDebug` APK on every push/PR and uploads it as an artifact.
-- **`.github/workflows/build-apk.yml`** — Manual (`workflow_dispatch`) Run button that verifies signing secrets, runs tests, builds signed `arm64-v8a` & `universal` APKs (`assembleGithubRelease`), and publishes them to **GitHub Releases**.
+## Standalone Web App (`web-app/` — Vercel Ready)
+Pure `index.html`, `styles.css`, `manifest.webmanifest`, and vanilla ES-module `app.js` with zero build step.
+- Deploy on Vercel with **Root Directory** set to `web-app` and Framework Preset `Other`.
+- Fixes `$`-replacement corruption in markdown code blocks and `github_stage_edit`, mobile composer placeholder clipping, streaming scroll/DOM thrash, Gemini attachments, strict JSON header validation, safe token verification, and PR button listeners.
+- Honestly documents what runs on Web vs Android (does not fake Cloud Agents, Bedrock SigV4, PRoot, or SSH on static web).
+- See [`web-app/README.md`](./web-app/README.md).
 
-### Required GitHub Repository Secrets (for signed APK updates)
-Add these under **Settings → Secrets and variables → Actions**:
-- `KEYSTORE_BASE64`
-- `KEYSTORE_PASSWORD`
-- `KEY_ALIAS`
-- `KEY_PASSWORD`
+> **Note:** The repository's existing `web/` folder is an active Android Gradle library module (`:web`) built from `web-ui/`. The static Vercel app intentionally lives in `web-app/`.
+
+## GitHub Actions Builds & Signing From Your Phone
+- **`.github/workflows/ci.yml`** — Runs unit tests, validates `web-app/` JS & assets, builds `githubDebug` APKs, and verifies `lib/armeabi-v7a/*.so` contents on every push/PR.
+- **`.github/workflows/build-apk.yml`** — Manual (`workflow_dispatch`) release builder publishing signed `ruak-agent-<tag>-armeabi-v7a.apk`, `arm64-v8a`, and `universal` APKs to **GitHub Releases**.
+- **Phone signing guide:** See [`docs/SIGNING_FROM_PHONE.md`](./docs/SIGNING_FROM_PHONE.md) to safely generate your keystore in Termux and add the 4 GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`).
+
+## Security & Licenses
+- Zero Firebase / zero telemetry; `android:allowBackup="false"`; Android Keystore encryption (`SecretCipher`); `SensitiveDataRedactor` strips secrets from logs, backups, and Actions logs.
+- Forked from **RikkaHub** — original license preserved in [`LICENSE`](./LICENSE).
+- `libsimple.so` built from `wangfenjin/simple` `v0.7.1` — license preserved in [`docs/licenses/wangfenjin-simple-LICENSE.txt`](./docs/licenses/wangfenjin-simple-LICENSE.txt).

@@ -60,6 +60,10 @@ import org.koin.androidx.compose.koinViewModel
 fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
     val navController = LocalNavController.current
     val workspaces by vm.workspaces.collectAsStateWithLifecycle()
+    val localLinuxSupported = remember { me.rerere.rikkahub.utils.DeviceAbi.isLocalLinuxSupported() }
+    val visibleWorkspaces = remember(workspaces, localLinuxSupported) {
+        if (localLinuxSupported) workspaces else workspaces.filter { it.isSsh() }
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var showTypeSheet by rememberSaveable { mutableStateOf(false) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
@@ -76,7 +80,12 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showTypeSheet = true }) {
+            FloatingActionButton(
+                onClick = {
+                    if (localLinuxSupported) showTypeSheet = true
+                    else navController.navigate(Screen.WorkspaceSshEditor())
+                }
+            ) {
                 Icon(HugeIcons.Add01, contentDescription = null)
             }
         },
@@ -88,17 +97,21 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
             contentPadding = innerPadding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (workspaces.isEmpty()) {
+            if (visibleWorkspaces.isEmpty()) {
                 item {
                     ExtensionEmptyState(
                         message = stringResource(R.string.workspace_page_empty),
-                        description = stringResource(R.string.workspace_page_empty_desc),
-                        icon = HugeIcons.FolderCode,
+                        description = if (localLinuxSupported) {
+                            stringResource(R.string.workspace_page_empty_desc)
+                        } else {
+                            "Local PRoot Linux requires a 64-bit phone. Add an SSH server workspace or use Cloud Agents (Codespaces)."
+                        },
+                        icon = if (localLinuxSupported) HugeIcons.FolderCode else HugeIcons.CloudServer,
                     )
                 }
             }
 
-            items(workspaces, key = { it.id }) { workspace ->
+            items(visibleWorkspaces, key = { it.id }) { workspace ->
                 WorkspaceItem(
                     workspace = workspace,
                     onRename = { editTarget = workspace },
@@ -109,7 +122,7 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
         }
     }
 
-    if (showTypeSheet) {
+    if (showTypeSheet && localLinuxSupported) {
         ModalBottomSheet(onDismissRequest = { showTypeSheet = false }) {
             CardGroup(
                 modifier = Modifier

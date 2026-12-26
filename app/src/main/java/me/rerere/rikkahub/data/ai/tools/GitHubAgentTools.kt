@@ -221,9 +221,10 @@ fun createGitHubAgentTools(
                     return@Tool textPart("Binary file '$path' cannot be displayed as text.")
                 }
                 val lines = content.lines()
-                val start = (params.optInt("start_line") ?: 1).coerceAtLeast(1)
-                val end = (params.optInt("end_line") ?: lines.size).coerceAtMost(lines.size).coerceAtLeast(start)
-                val slice = if (lines.isEmpty()) {
+                val totalLines = lines.size
+                val start = (params.optInt("start_line") ?: 1).coerceIn(1, totalLines.coerceAtLeast(1))
+                val end = (params.optInt("end_line") ?: totalLines).coerceIn(start, totalLines.coerceAtLeast(1))
+                val slice = if (content.isEmpty() || (params.optInt("start_line") ?: 1) > totalLines) {
                     ""
                 } else {
                     lines.subList(start - 1, end).mapIndexed { i, line -> "${start + i}: $line" }.joinToString("\n")
@@ -232,8 +233,8 @@ fun createGitHubAgentTools(
                     buildJsonObject {
                         put("path", path)
                         put("source", source)
-                        put("total_lines", lines.size)
-                        put("range", "$start-$end")
+                        put("total_lines", totalLines)
+                        put("range", if (slice.isEmpty()) "0-0" else "$start-$end")
                         put("content", slice)
                     }.toString()
                 )
@@ -241,7 +242,7 @@ fun createGitHubAgentTools(
         ),
         Tool(
             name = "github_search_code",
-            description = "Search code in the connected GitHub repository using GitHub code search syntax.",
+            description = "Search code in the connected GitHub repository's default branch using GitHub code search syntax (does not search unmerged feature branches or local staged edits).",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
@@ -563,13 +564,23 @@ fun createGitHubAgentTools(
                 val params = input.jsonObject
                 val runId = params.optLong("run_id") ?: error("run_id is required")
                 val jobId = params.optLong("job_id")
-                val jobs = gitHubClient.listWorkflowJobs(gitHubConfig, repoRef, runId)
+                val jobs = if (jobId != null && jobId > 0L) {
+                    emptyList()
+                } else {
+                    gitHubClient.listWorkflowJobs(gitHubConfig, repoRef, runId)
+                }
                 val logs = if (jobId != null && jobId > 0L) {
                     gitHubClient.getJobLogs(gitHubConfig, repoRef, jobId)
                 } else {
-                    val failedJob = jobs.firstOrNull { it.conclusion == "failure" }
-                    if (failedJob != null) {
-                        "Failed job: ${failedJob.name}\n" + gitHubClient.getJobLogs(gitHubConfig, repoRef, failedJob.id)
+                    val failedJobs = jobs.filter { it.conclusion == "failure" }
+                    if (failedJobs.isNotEmpty()) {
+                        buildList {
+                            for (failedJob in failedJobs.take(4)) {
+                                val jobLog = runCatching { gitHubClient.getJobLogs(gitHubConfig, repoRef, failedJob.id) }
+                                    .getOrElse { "Could not fetch job logs: ${it.message}" }
+                                add("Failed job: ${failedJob.name}\n$jobLog")
+                            }
+                        }.joinToString("\n\n---\n\n")
                     } else {
                         gitHubClient.getWorkflowRunLogs(gitHubConfig, repoRef, runId)
                     }
@@ -697,13 +708,13 @@ private fun JsonObject.reqString(name: String): String =
     optString(name)?.takeIf { it.isNotEmpty() } ?: error("$name is required")
 
 private fun JsonObject.optString(name: String): String? =
-    this[name]?.jsonPrimitive?.contentOrNull
+    (this[name] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
 
 private fun JsonObject.optBool(name: String): Boolean? =
-    this[name]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull()
+    (this[name] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
 
 private fun JsonObject.optInt(name: String): Int? =
-    this[name]?.jsonPrimitive?.intOrNull
+    (this[name] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull
 
 private fun JsonObject.optLong(name: String): Long? =
-    this[name]?.jsonPrimitive?.longOrNull
+    (this[name] as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull

@@ -187,9 +187,13 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text(stringResource(R.string.assistant_page_workspace)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_workspace_desc)) },
             ) {
-                val selectedWorkspace = workspaces.find { it.id == assistant.workspaceId?.toString() }
+                val localLinuxSupported = androidx.compose.runtime.remember {
+                    me.rerere.rikkahub.utils.DeviceAbi.isLocalLinuxSupported()
+                }
+                val visibleWorkspaces = if (localLinuxSupported) workspaces else workspaces.filter { it.isSsh() }
+                val selectedWorkspace = visibleWorkspaces.find { it.id == assistant.workspaceId?.toString() }
                 Select(
-                    options = listOf<WorkspaceEntity?>(null) + workspaces,
+                    options = listOf<WorkspaceEntity?>(null) + visibleWorkspaces,
                     selectedOption = selectedWorkspace,
                     onOptionSelected = { workspace ->
                         onUpdate(
@@ -200,7 +204,11 @@ internal fun AssistantBasicContent(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     optionToString = { workspace ->
-                        workspace?.name ?: stringResource(R.string.workspace_no_binding)
+                        when {
+                            workspace == null -> stringResource(R.string.workspace_no_binding)
+                            workspace.isSsh() -> "${workspace.name} (SSH)"
+                            else -> workspace.name
+                        }
                     },
                 )
             }

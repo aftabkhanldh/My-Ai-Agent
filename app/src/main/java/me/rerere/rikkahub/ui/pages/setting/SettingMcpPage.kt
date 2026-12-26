@@ -357,6 +357,7 @@ private fun McpServerItem(
             }
 
             val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+            val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
             val hasOAuthToken = !item.commonOptions.oauth?.accessToken.isNullOrBlank() ||
                 !item.commonOptions.oauth?.clientId.isNullOrBlank()
             ItemActionMenu(
@@ -369,7 +370,13 @@ private fun McpServerItem(
                                 destructive = true,
                                 onClick = {
                                     coroutineScope.launch {
-                                        mcpManager.clearAuthorization(item)
+                                        runCatching {
+                                            mcpManager.clearAuthorization(item)
+                                        }.onSuccess {
+                                            toaster.show("Disconnected OAuth", type = me.rerere.ui.toast.ToastType.Success)
+                                        }.onFailure { err ->
+                                            toaster.show(err.message ?: "Failed to disconnect OAuth", type = me.rerere.ui.toast.ToastType.Error)
+                                        }
                                     }
                                 },
                             )

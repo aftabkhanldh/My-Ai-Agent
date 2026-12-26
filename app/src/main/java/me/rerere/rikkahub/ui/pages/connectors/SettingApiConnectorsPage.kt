@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import me.rerere.ai.provider.CustomHeader
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Connect
@@ -214,12 +215,16 @@ fun SettingApiConnectorsPage() {
                                 checked = connector.enabled,
                                 onCheckedChange = { enabled ->
                                     scope.launch {
-                                        settingsStore.update { cur ->
-                                            cur.copy(
-                                                apiConnectors = cur.apiConnectors.map {
-                                                    if (it.id == connector.id) it.copy(enabled = enabled) else it
-                                                }
-                                            )
+                                        runCatching {
+                                            settingsStore.update { cur ->
+                                                cur.copy(
+                                                    apiConnectors = cur.apiConnectors.map {
+                                                        if (it.id == connector.id) it.copy(enabled = enabled) else it
+                                                    }
+                                                )
+                                            }
+                                        }.onFailure { err ->
+                                            toaster.show(err.message ?: "Failed to update connector", type = ToastType.Error)
                                         }
                                     }
                                 },
@@ -241,27 +246,42 @@ fun SettingApiConnectorsPage() {
             isExisting = isExisting,
             client = connectorClient,
             onSave = { updated ->
+                val duplicate = connectors.any { it.id != updated.id && it.toolName == updated.toolName }
+                if (duplicate) {
+                    toaster.show("Another connector already uses tool name '${updated.toolName}'", type = ToastType.Error)
+                    return@ApiConnectorEditorSheet
+                }
                 scope.launch {
-                    settingsStore.update { cur ->
-                        val next = if (cur.apiConnectors.any { it.id == updated.id }) {
-                            cur.apiConnectors.map { if (it.id == updated.id) updated else it }
-                        } else {
-                            cur.apiConnectors + updated
+                    runCatching {
+                        settingsStore.update { cur ->
+                            val next = if (cur.apiConnectors.any { it.id == updated.id }) {
+                                cur.apiConnectors.map { if (it.id == updated.id) updated else it }
+                            } else {
+                                cur.apiConnectors + updated
+                            }
+                            cur.copy(apiConnectors = next)
                         }
-                        cur.copy(apiConnectors = next)
+                    }.onSuccess {
+                        toaster.show("Saved ${updated.name}", type = ToastType.Success)
+                        editing = null
+                    }.onFailure { err ->
+                        toaster.show(err.message ?: "Failed to save connector", type = ToastType.Error)
                     }
-                    toaster.show("Saved ${updated.name}", type = ToastType.Success)
-                    editing = null
                 }
             },
             onDelete = if (isExisting) {
                 {
                     scope.launch {
-                        settingsStore.update { cur ->
-                            cur.copy(apiConnectors = cur.apiConnectors.filterNot { it.id == initial.id })
+                        runCatching {
+                            settingsStore.update { cur ->
+                                cur.copy(apiConnectors = cur.apiConnectors.filterNot { it.id == initial.id })
+                            }
+                        }.onSuccess {
+                            toaster.show("Deleted ${initial.name}", type = ToastType.Info)
+                            editing = null
+                        }.onFailure { err ->
+                            toaster.show(err.message ?: "Failed to delete connector", type = ToastType.Error)
                         }
-                        toaster.show("Deleted ${initial.name}", type = ToastType.Info)
-                        editing = null
                     }
                 }
             } else null,
@@ -295,6 +315,10 @@ private fun ApiConnectorEditorSheet(
     var basicUsername by remember { mutableStateOf(initial.basicUsername) }
     var password by remember { mutableStateOf(initial.password) }
     var schemaJson by remember { mutableStateOf(initial.parametersJsonSchema) }
+    var timeoutInput by remember { mutableStateOf(initial.timeoutSeconds.toString()) }
+    var customHeadersText by remember {
+        mutableStateOf(initial.customHeaders.joinToString("\n") { "${it.name}: ${it.value}" })
+    }
     var needsApproval by remember { mutableStateOf(initial.needsApproval) }
     var showSecret by remember { mutableStateOf(false) }
 
@@ -303,6 +327,20 @@ private fun ApiConnectorEditorSheet(
     var testResult by remember { mutableStateOf<ApiConnectorResponse?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    fun parseCustomHeaders(): List<CustomHeader> = customHeadersText
+        .lineSequence()
+        .mapNotNull { line ->
+            val idx = line.indexOf(':')
+            if (idx <= 0) {
+                null
+            } else {
+                val key = line.substring(0, idx).trim()
+                val value = line.substring(idx + 1).trim()
+                if (key.isEmpty()) null else CustomHeader(name = key, value = value)
+            }
+        }
+        .toList()
+
     fun currentConfig() = initial.copy(
         name = name.trim(),
         description = description.trim(),
@@ -310,10 +348,12 @@ private fun ApiConnectorEditorSheet(
         pathTemplate = pathTemplate.trim(),
         method = method,
         authType = authType,
-        apiKey = apiKey,
-        authHeaderName = authHeaderName.trim().ifEmpty { "X-API-Key" },
-        basicUsername = basicUsername.trim(),
-        password = password,
+        apiKey = if (authType == ApiAuthType.BEARER || authType == ApiAuthType.API_KEY_HEADER) apiKey else "",
+        authHeaderName = if (authType == ApiAuthType.API_KEY_HEADER) authHeaderName.trim().ifEmpty { "X-API-Key" } else "",
+        basicUsername = if (authType == ApiAuthType.BASIC) basicUsername.trim() else "",
+        password = if (authType == ApiAuthType.BASIC) password else "",
+        customHeaders = parseCustomHeaders(),
+        timeoutSeconds = timeoutInput.toIntOrNull()?.coerceIn(5, 120) ?: 30,
         parametersJsonSchema = schemaJson.trim().ifEmpty { ApiConnectorConfig.DEFAULT_SCHEMA },
         needsApproval = needsApproval,
     )
@@ -454,6 +494,22 @@ private fun ApiConnectorEditorSheet(
                 minLines = 3,
                 maxLines = 6,
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = customHeadersText,
+                onValueChange = { customHeadersText = it },
+                label = { Text("Custom Headers (optional, one Header: value per line)") },
+                minLines = 2,
+                maxLines = 4,
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = timeoutInput,
+                onValueChange = { timeoutInput = it.filter(Char::isDigit).take(3) },
+                label = { Text("Timeout Seconds (5–120)") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 

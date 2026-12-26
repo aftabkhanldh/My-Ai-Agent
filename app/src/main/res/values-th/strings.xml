@@ -7,7 +7,7 @@
   <string name="about_page_version">เวอร์ชัน</string>
   <string name="about_page_website">เว็บไซต์</string>
   <string name="add">เพิ่ม</string>
-  <string name="app_name">RikkaHub</string>
+  <string name="app_name">RUAK AGENT</string>
   <string name="asr_button_content_description">การรู้จำเสียงพูด</string>
   <string name="asr_button_stop">หยุด</string>
   <string name="assistant_page_image_url">URL รูปภาพ</string>
@@ -1837,7 +1837,7 @@
   <string name="history_page_exit_selection">ออกจากการเลือก</string>
   <string name="history_page_delete_selected_text">บทสนทนาที่เลือก %1$d รายการจะถูกลบ การดำเนินการนี้ไม่สามารถเลิกทำได้</string>
   <string name="chat_page_conversation_map">แผนผังบทสนทนา</string>
-  <string name="assistant_page_local_tools_phone_use_restart_service">ปิดและเปิด \"RikkaHub Phone Use\" อีกครั้งในการตั้งค่าการช่วยเหลือพิเศษ</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">ปิดและเปิด \"RUAK AGENT Phone Use\" อีกครั้งในการตั้งค่าการช่วยเหลือพิเศษ</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">เปิดหน้าต่างลอยเบื้องหลังก่อน</string>
   <string name="phone_use_accessibility_description">อนุญาตให้ผู้ช่วย AI อ่านหน้าจอและแตะ ปัด และป้อนข้อความแทนคุณเมื่อคุณเปิดใช้เครื่องมือ Phone Use โดยระบบจะไม่ดำเนินการใดๆ เว้นแต่ผู้ช่วยกำลังทำงานที่คุณขอ</string>
   <string name="setting_display_page_auto_compress_title">บีบอัดบริบทอัตโนมัติ</string>
@@ -1919,8 +1919,8 @@
   <string name="assistant_page_local_tools_phone_use_title">Phone Use</string>
   <string name="assistant_page_local_tools_phone_use_desc">ให้ AI อ่านหน้าจอและควบคุมแอปอื่นบนโทรศัพท์นี้</string>
   <string name="assistant_page_local_tools_phone_use_service_off">บริการการช่วยเหลือพิเศษปิดอยู่ ปิดแล้วเปิดสวิตช์นี้อีกครั้งเพื่อเปิดการตั้งค่า หากระบบแสดงตัวเลือกนี้เป็นสีเทา ให้อนุญาตการตั้งค่าที่ถูกจำกัดสำหรับแอปนี้ในข้อมูลแอปก่อน</string>
-  <string name="assistant_page_local_tools_phone_use_enable_service">เปิด \"RikkaHub Phone Use\" ในการตั้งค่าการช่วยเหลือพิเศษ</string>
-  <string name="assistant_page_local_tools_phone_use_service_stopped">ระบบได้หยุดบริการการช่วยเหลือพิเศษแล้ว แม้ว่าการตั้งค่าระบบยังแสดงว่าเปิดอยู่ (โทรศัพท์บางรุ่นทำเช่นนี้หลังจากปัดแอปออกจากแอปที่ใช้ล่าสุด) ปิดแล้วเปิดสวิตช์นี้อีกครั้งเพื่อเปิดการตั้งค่า จากนั้นปิดและเปิด \"RikkaHub Phone Use\" ที่นั่น การล็อก RikkaHub ไว้ในแอปที่ใช้ล่าสุดและอนุญาตให้เริ่มทำงานอัตโนมัติจะช่วยป้องกันไม่ให้เกิดซ้ำ</string>
+  <string name="assistant_page_local_tools_phone_use_enable_service">เปิด \"RUAK AGENT Phone Use\" ในการตั้งค่าการช่วยเหลือพิเศษ</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">ระบบได้หยุดบริการการช่วยเหลือพิเศษแล้ว แม้ว่าการตั้งค่าระบบยังแสดงว่าเปิดอยู่ (โทรศัพท์บางรุ่นทำเช่นนี้หลังจากปัดแอปออกจากแอปที่ใช้ล่าสุด) ปิดแล้วเปิดสวิตช์นี้อีกครั้งเพื่อเปิดการตั้งค่า จากนั้นปิดและเปิด \"RUAK AGENT Phone Use\" ที่นั่น การล็อก RikkaHub ไว้ในแอปที่ใช้ล่าสุดและอนุญาตให้เริ่มทำงานอัตโนมัติจะช่วยป้องกันไม่ให้เกิดซ้ำ</string>
   <string name="quick_start_page_deepseek_export_desc">เปิดเว็บไซต์ DeepSeek ในเบราว์เซอร์และลงชื่อเข้าใช้ ไปที่ การตั้งค่า → การจัดการข้อมูล เลือกส่งออกแชททั้งหมด แล้วบันทึกไฟล์ ZIP ที่ดาวน์โหลดมา ไม่จำเป็นต้องแตกไฟล์</string>
   <string name="quick_start_page_deepseek_open_web">เปิดเว็บไซต์ DeepSeek</string>
   <string name="quick_start_page_deepseek_import_title">นำเข้าสู่ RikkaHub</string>

@@ -70,7 +70,7 @@ object GitHubBranchGuard {
         return null
     }
 
-    fun suggestFeatureBranch(prefix: String = "ai-coder", topic: String = "changes"): String {
+    fun suggestFeatureBranch(prefix: String = "ruak-agent", topic: String = "changes"): String {
         val slug = topic
             .lowercase(Locale.ROOT)
             .replace(Regex("[^a-z0-9]+"), "-")
