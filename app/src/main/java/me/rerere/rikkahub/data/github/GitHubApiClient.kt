@@ -698,20 +698,30 @@ class GitHubApiClient(
                 null
             }
         }
-        val selectedIndices = linkedSetOf<Int>()
+        val errorIndices = linkedSetOf<Int>()
         errorHits.takeLast(30).forEach { hit ->
             val start = (hit - 2).coerceAtLeast(0)
             val end = (hit + 3).coerceAtMost(lines.lastIndex)
-            for (i in start..end) selectedIndices.add(i)
+            for (i in start..end) errorIndices.add(i)
+        }
+        val selectedIndices = linkedSetOf<Int>()
+        var usedChars = 0
+        for (idx in errorIndices.sortedDescending()) {
+            val lineLen = lines[idx].length + 8
+            if (usedChars + lineLen > maxChars && selectedIndices.isNotEmpty()) break
+            selectedIndices.add(idx)
+            usedChars += lineLen
         }
         val tailStart = (lines.size - 120).coerceAtLeast(0)
-        for (i in tailStart..lines.lastIndex) selectedIndices.add(i)
-        val snippet = selectedIndices.sorted().joinToString("\n") { "${it + 1}: ${lines[it]}" }
-        return if (snippet.length > maxChars) {
-            "... (showing tail/error lines)\n" + snippet.takeLast(maxChars)
-        } else {
-            "... (filtered to errors & tail)\n$snippet"
+        for (idx in lines.lastIndex downTo tailStart) {
+            if (idx in selectedIndices) continue
+            val lineLen = lines[idx].length + 8
+            if (usedChars + lineLen > maxChars) break
+            selectedIndices.add(idx)
+            usedChars += lineLen
         }
+        val snippet = selectedIndices.sorted().joinToString("\n") { "${it + 1}: ${lines[it]}" }
+        return "... (filtered to errors & tail)\n$snippet"
     }
 
     companion object {
