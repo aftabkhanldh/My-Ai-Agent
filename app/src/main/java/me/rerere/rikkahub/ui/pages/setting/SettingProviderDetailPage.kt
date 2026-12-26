@@ -1665,11 +1665,11 @@ private fun ProviderOverrideSettings(
 @Composable
 private fun ModelCustomPricingEditor(
     model: Model,
-    parentProvider: ProviderSetting,
+    parentProvider: ProviderSetting?,
     onUpdatePricing: (me.rerere.ai.registry.ModelPricing?) -> Unit,
 ) {
     val autoPricing = remember(model.modelId, parentProvider) {
-        val hint = me.rerere.ai.core.ModelCostCalculator.providerHint(parentProvider)
+        val hint = parentProvider?.let { me.rerere.ai.core.ModelCostCalculator.providerHint(it) }
         ModelRegistry.findPricing(model.modelId, hint)
     }
     var inputText by remember(model.id, model.customPricing?.input) {

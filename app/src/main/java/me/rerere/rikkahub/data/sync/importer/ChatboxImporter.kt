@@ -671,7 +671,7 @@ object ChatboxImporter {
         is ProviderSetting.OpenAI -> "openai|${provider.baseUrl.trimEnd('/')}|${provider.apiKey}"
         is ProviderSetting.Google -> "google|${provider.baseUrl.trimEnd('/')}|${provider.apiKey}"
         is ProviderSetting.Claude -> "claude|${provider.baseUrl.trimEnd('/')}|${provider.apiKey}"
-        // 账号型提供商不会从外部导入，只按 id 区分
+        is ProviderSetting.Bedrock -> "bedrock|${provider.region}|${provider.baseUrl.trimEnd('/')}|${provider.accessKeyId}|${provider.apiKey}"
         is ProviderSetting.Account -> "account|${provider.id}"
     }
 
@@ -679,6 +679,7 @@ object ChatboxImporter {
         is ProviderSetting.OpenAI -> "openai"
         is ProviderSetting.Google -> "gemini"
         is ProviderSetting.Claude -> "claude"
+        is ProviderSetting.Bedrock -> "bedrock"
         is ProviderSetting.ChatGPT -> "chatgpt"
         is ProviderSetting.Grok -> "grok"
     }
