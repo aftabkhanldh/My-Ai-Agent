@@ -32,6 +32,19 @@ android {
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
         }
+
+        val ruakLocalProps = Properties().apply {
+            val file = rootProject.file("local.properties")
+            if (file.exists()) {
+                FileInputStream(file).use { load(it) }
+            }
+        }
+        val githubOAuthClientId = (
+            ruakLocalProps.getProperty("github.oauth.clientId")
+                ?: System.getenv("GITHUB_OAUTH_CLIENT_ID")
+                ?: ""
+        ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "GITHUB_OAUTH_CLIENT_ID", "\"$githubOAuthClientId\"")
     }
 
     splits {

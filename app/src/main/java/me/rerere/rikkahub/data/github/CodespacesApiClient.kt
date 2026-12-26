@@ -42,6 +42,15 @@ class CodespacesApiClient(
         }
     }
 
+    suspend fun listCodespacesForRepo(
+        config: GitHubConfig,
+        repoFullName: String,
+    ): Result<List<CodespaceInfo>> = listCodespaces(config).map { list ->
+        val target = repoFullName.trim()
+        if (target.isBlank()) list
+        else list.filter { it.repositoryFullName.equals(target, ignoreCase = true) }
+    }
+
     suspend fun listMachines(
         config: GitHubConfig,
         owner: String,
@@ -161,7 +170,7 @@ class CodespacesApiClient(
         jsonBody: String? = null,
     ): String {
         val token = config.accessToken.trim()
-        require(token.isNotBlank()) { "Connect GitHub PAT first in Settings → GitHub." }
+        require(token.isNotBlank()) { "Sign in to GitHub first in Settings → GitHub." }
         val baseUrl = config.apiBaseUrl.trim().trimEnd('/').ifBlank { GitHubConfig.DEFAULT_GITHUB_API_BASE_URL }
         val reqBuilder = Request.Builder()
             .url("$baseUrl$path")
@@ -185,8 +194,8 @@ class CodespacesApiClient(
                     json.parseToJsonElement(bodyStr).jsonObject["message"]?.jsonPrimitive?.contentOrNull
                 }.getOrNull()?.takeIf { m -> m.isNotBlank() } ?: bodyStr.take(200)
                 val hint = when (it.code) {
-                    401 -> "Check that your GitHub PAT is valid and not expired."
-                    403 -> "Your PAT needs the 'codespace' scope (classic) or 'Codespaces: Read & write' (fine-grained)."
+                    401 -> "Check that your GitHub sign-in is valid and not expired."
+                    403 -> "Your GitHub sign-in needs the 'codespace' scope (OAuth/classic PAT) or 'Codespaces: Read & write' (fine-grained)."
                     404 -> "Codespace/repo not found or token lacks access."
                     else -> ""
                 }

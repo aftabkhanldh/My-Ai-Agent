@@ -43,12 +43,15 @@ fun createGitHubAgentTools(
     repoFullName: String,
     branch: String,
     defaultBranch: String?,
+    autoCommitFeatureBranches: Boolean = false,
 ): List<Tool> {
     if (!gitHubConfig.isConnected) return emptyList()
     val repoRef = GitHubRepoRef.parse(repoFullName) ?: return emptyList()
     val cid = conversationId.toString()
     val activeBranch = branch.ifBlank { defaultBranch.orEmpty().ifBlank { "main" } }
     val effectiveBase = defaultBranch?.takeIf { it.isNotBlank() } ?: "main"
+    val autoCommitAllowed = autoCommitFeatureBranches &&
+        GitHubBranchGuard.checkCommitAllowed(activeBranch, effectiveBase) is GitHubBranchGuard.CheckResult.Allowed
 
     return listOf(
         Tool(
@@ -431,7 +434,11 @@ fun createGitHubAgentTools(
         ),
         Tool(
             name = "github_commit_and_push",
-            description = "Commit and push ALL locally staged changes atomically to the active non-protected branch. ALWAYS requires explicit user approval. Blocked on main/master/default branch and blocked if secrets are detected.",
+            description = if (autoCommitAllowed) {
+                "Commit and push ALL locally staged changes atomically to the active non-protected feature branch '$activeBranch' (Auto-Commit enabled). Still blocked on main/master/default/protected branches and blocked if secrets are detected."
+            } else {
+                "Commit and push ALL locally staged changes atomically to the active non-protected branch. Requires explicit user approval. Blocked on main/master/default/protected branches and blocked if secrets are detected."
+            },
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
@@ -440,8 +447,9 @@ fun createGitHubAgentTools(
                     required = listOf("message"),
                 )
             },
-            // Hard invariant: never commit/push without explicit user approval.
-            needsApproval = { true },
+            // Safe Diff default requires approval; Auto-Commit bypasses approval ONLY on non-protected feature branches.
+            // Protected branch & secret scan hard-blocks still run unconditionally inside commitChangesAtomic.
+            needsApproval = { !autoCommitAllowed },
             execute = { input ->
                 val message = input.jsonObject.reqString("message")
                 val changes = stagingStore.getChanges(cid, repoRef.fullName, activeBranch)
@@ -463,6 +471,7 @@ fun createGitHubAgentTools(
                         put("file_count", result.fileCount)
                         put("message", result.message)
                         put("url", result.htmlUrl)
+                        put("auto_commit", autoCommitAllowed)
                     }.toString()
                 )
             },
@@ -662,6 +671,77 @@ fun createGitHubAgentTools(
                                     }
                                 }
                             )
+                        }.toString()
+                    )
+                }
+            },
+        ),
+        Tool(
+            name = "github_list_workflows",
+            description = "List GitHub Actions workflow definitions in the active repository.",
+            parameters = { InputSchema.Obj(properties = buildJsonObject {}) },
+            needsApproval = { false },
+            execute = {
+                val workflows = gitHubClient.listWorkflows(gitHubConfig, repoRef)
+                textPart(
+                    buildJsonObject {
+                        put("repo", repoRef.fullName)
+                        put(
+                            "workflows",
+                            buildJsonArray {
+                                workflows.forEach { wf ->
+                                    add(
+                                        buildJsonObject {
+                                            put("id", wf.id)
+                                            put("name", wf.name)
+                                            put("path", wf.path)
+                                            put("state", wf.state)
+                                            put("url", wf.htmlUrl)
+                                        }
+                                    )
+                                }
+                            },
+                        )
+                    }.toString()
+                )
+            },
+        ),
+        Tool(
+            name = "github_trigger_workflow",
+            description = "Dispatch a GitHub Actions workflow by file name/ID (e.g. 'ci.yml') or rerun failed jobs of an existing run_id.",
+            parameters = {
+                InputSchema.Obj(
+                    properties = buildJsonObject {
+                        putString("workflow", "Workflow filename (e.g. 'ci.yml') or numeric ID to dispatch.")
+                        putString("ref", "Branch to run workflow on. Defaults to '$activeBranch'.")
+                        putLong("rerun_run_id", "Optional failed workflow run_id to rerun failed jobs instead of dispatching.")
+                    },
+                )
+            },
+            needsApproval = { !autoCommitAllowed },
+            execute = { input ->
+                val params = input.jsonObject
+                val rerunId = params.optLong("rerun_run_id")
+                if (rerunId != null && rerunId > 0L) {
+                    gitHubClient.rerunFailedJobs(gitHubConfig, repoRef, rerunId)
+                    textPart(
+                        buildJsonObject {
+                            put("status", "rerun_requested")
+                            put("run_id", rerunId)
+                            put("repo", repoRef.fullName)
+                        }.toString()
+                    )
+                } else {
+                    val wf = params.optString("workflow")?.takeIf { it.isNotBlank() }
+                        ?: error("Provide either 'workflow' (e.g. 'ci.yml') or 'rerun_run_id'.")
+                    val ref = params.optString("ref")?.takeIf { it.isNotBlank() } ?: activeBranch
+                    gitHubClient.dispatchWorkflow(gitHubConfig, repoRef, wf, ref)
+                    textPart(
+                        buildJsonObject {
+                            put("status", "dispatched")
+                            put("workflow", wf)
+                            put("ref", ref)
+                            put("repo", repoRef.fullName)
                         }.toString()
                     )
                 }

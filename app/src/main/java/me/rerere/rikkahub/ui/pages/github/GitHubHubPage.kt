@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -19,13 +20,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,28 +37,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.BubbleChat
 import me.rerere.hugeicons.stroke.CloudServer
 import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.Github
-import me.rerere.hugeicons.stroke.Key01
+import me.rerere.hugeicons.stroke.Login03
 import me.rerere.hugeicons.stroke.Play
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.github.CodespacesApiClient
 import me.rerere.rikkahub.data.github.GitHubApiClient
 import me.rerere.rikkahub.data.github.GitHubBranchGuard
+import me.rerere.rikkahub.data.github.GitHubConfig
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
+import me.rerere.ui.toast.ToastType
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
@@ -62,19 +74,23 @@ import kotlin.uuid.Uuid
 fun GitHubHubPage() {
     val navController = LocalNavController.current
     val context = LocalContext.current
+    val toaster = LocalToaster.current
     val settingsStore: SettingsStore = koinInject()
     val gitHubClient: GitHubApiClient = koinInject()
+    val codespacesClient: CodespacesApiClient = koinInject()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val config = settings.gitHubConfig
+    val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    var selectedRepo by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedBranch by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedBaseBranch by rememberSaveable { mutableStateOf<String?>(null) }
-    var agentEnabled by rememberSaveable { mutableStateOf(true) }
+    val activeRepo = config.activeRepo.takeIf { it.isNotBlank() }
+    val activeBranch = config.activeBranch.takeIf { it.isNotBlank() } ?: config.activeBaseBranch.ifBlank { "main" }
+    val activeBaseBranch = config.activeBaseBranch.ifBlank { "main" }
 
     var showRepoPicker by rememberSaveable { mutableStateOf(false) }
+    var showNewProjectSheet by rememberSaveable { mutableStateOf(false) }
     var showActionsSheet by rememberSaveable { mutableStateOf(false) }
+    var showCodespaceSheet by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -121,19 +137,38 @@ fun GitHubHubPage() {
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = if (config.isConnected) {
+                                            config.displayName.ifBlank { config.login }
+                                        } else {
+                                            "GitHub not connected"
+                                        },
+                                        style = MaterialTheme.typography.titleMediumEmphasized,
+                                    )
+                                    if (config.isConnected) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            shape = RoundedCornerShape(50),
+                                        ) {
+                                            Text(
+                                                text = "Connected",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = if (config.isConnected) {
-                                        config.displayName.ifBlank { config.login }
+                                        val mode = if (config.authMethod == GitHubConfig.AUTH_METHOD_OAUTH) "OAuth" else "PAT"
+                                        "@${config.login} · $mode · Encrypted session"
                                     } else {
-                                        "GitHub not connected"
-                                    },
-                                    style = MaterialTheme.typography.titleMediumEmphasized,
-                                )
-                                Text(
-                                    text = if (config.isConnected) {
-                                        "@${config.login} · Keystore encrypted PAT"
-                                    } else {
-                                        "Connect a Personal Access Token to browse repos, create branches, review diffs, PRs & Actions."
+                                        "Sign in once with GitHub OAuth Device Flow (or PAT) to create projects, edit code, run Actions & open Codespaces."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -148,43 +183,148 @@ fun GitHubHubPage() {
                             }
                         }
                         Spacer(Modifier.size(12.dp))
-                        Button(
-                            onClick = { navController.navigate(Screen.SettingGitHub) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(HugeIcons.Key01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text(if (config.isConnected) "Manage GitHub Token" else "Connect GitHub PAT")
+                        if (config.isConnected) {
+                            OutlinedButton(
+                                onClick = { navController.navigate(Screen.SettingGitHub) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(HugeIcons.Settings03, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                                Text("Manage GitHub Account")
+                            }
+                        } else {
+                            Button(
+                                onClick = { navController.navigate(Screen.SettingGitHub) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(HugeIcons.Login03, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                                Text("Sign in with GitHub")
+                            }
                         }
                     }
                 }
             }
 
             if (config.isConnected) {
+                item("quick_actions") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = { showNewProjectSheet = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("New Project")
+                        }
+                        FilledTonalButton(
+                            onClick = { showRepoPicker = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(HugeIcons.Search01, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Select Repo")
+                        }
+                    }
+                }
+
                 item("workspace") {
-                    val hasRepo = !selectedRepo.isNullOrBlank()
+                    val hasRepo = !activeRepo.isNullOrBlank()
                     val isProtected = hasRepo && GitHubBranchGuard.isProtectedBranch(
-                        branch = selectedBranch.orEmpty(),
-                        repoDefaultBranch = selectedBaseBranch,
+                        branch = activeBranch,
+                        repoDefaultBranch = activeBaseBranch,
                     )
-                    CardGroup(title = { Text("Repository & Branch") }) {
+                    CardGroup(title = { Text("Active Workspace") }) {
                         item(
                             onClick = { showRepoPicker = true },
-                            leadingContent = { CardGroupIcon(HugeIcons.GitFork) },
+                            leadingContent = {
+                                CardGroupIcon(
+                                    HugeIcons.GitFork,
+                                    containerColor = if (hasRepo) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = if (hasRepo) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
                             headlineContent = {
-                                Text(selectedRepo ?: "Select Repository & Branch")
+                                Text(activeRepo ?: "Import / Select Repository")
                             },
                             supportingContent = {
                                 Text(
                                     when {
-                                        !hasRepo -> "Tap to load your repos, choose a branch, or create a feature branch."
-                                        isProtected -> "Branch: ${selectedBranch.orEmpty()} (protected — direct commits blocked)"
-                                        else -> "Branch: ${selectedBranch.orEmpty()} · base ${selectedBaseBranch.orEmpty()}"
+                                        !hasRepo -> "Pick a repo like AR11 or create a New Project. It syncs across Chat, GitHub, and Agents."
+                                        isProtected -> "Branch: $activeBranch (protected — direct commits blocked; create a feature branch)"
+                                        else -> "Branch: $activeBranch · base $activeBaseBranch · Synced with Chat & Agents"
                                     }
                                 )
                             },
                         )
                         if (hasRepo) {
+                            formItem {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Auto-Commit on Feature Branches", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            if (config.autoCommitFeatureBranches) {
+                                                "ON: AI auto-commits on non-protected branches (main/master & secrets stay hard-blocked)"
+                                            } else {
+                                                "OFF (Safe Diff): You preview and tap Approve & Commit before pushing"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = config.autoCommitFeatureBranches,
+                                        onCheckedChange = { enabled ->
+                                            scope.launch {
+                                                settingsStore.update { current ->
+                                                    current.copy(
+                                                        gitHubConfig = current.gitHubConfig.copy(
+                                                            autoCommitFeatureBranches = enabled
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            formItem {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            navController.navigate(
+                                                Screen.Chat(
+                                                    id = Uuid.random().toString(),
+                                                    text = "Let's work on `$activeRepo` (branch `$activeBranch`). First inspect the repo layout.",
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(HugeIcons.BubbleChat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Code in Chat")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { showCodespaceSheet = true },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open Codespace")
+                                    }
+                                }
+                            }
                             item(
                                 onClick = { showActionsSheet = true },
                                 leadingContent = { CardGroupIcon(HugeIcons.Play) },
@@ -192,27 +332,10 @@ fun GitHubHubPage() {
                                 supportingContent = { Text("Inspect workflow runs, failed jobs, and redacted logs") },
                             )
                             item(
-                                onClick = {
-                                    val repo = selectedRepo.orEmpty()
-                                    val branch = selectedBranch.orEmpty()
-                                    navController.navigate(
-                                        Screen.Chat(
-                                            id = Uuid.random().toString(),
-                                            text = "Let's work on `$repo` (branch `$branch`). First inspect the repo layout.",
-                                        )
-                                    )
-                                },
-                                leadingContent = { CardGroupIcon(HugeIcons.BubbleChat) },
-                                headlineContent = { Text("Start Coding Chat") },
-                                supportingContent = { Text("Open a chat pre-filled for this repository & branch") },
-                            )
-                            item(
-                                onClick = {
-                                    context.openUrl("https://github.com/${selectedRepo.orEmpty()}")
-                                },
+                                onClick = { context.openUrl("https://github.com/$activeRepo") },
                                 leadingContent = { CardGroupIcon(HugeIcons.Github) },
                                 headlineContent = { Text("Open Repository on GitHub") },
-                                supportingContent = { Text("https://github.com/${selectedRepo.orEmpty()}") },
+                                supportingContent = { Text("https://github.com/$activeRepo") },
                             )
                         }
                     }
@@ -231,18 +354,8 @@ fun GitHubHubPage() {
                             )
                         },
                         headlineContent = { Text("Cloud Agents (Codespaces)") },
-                        supportingContent = { Text("Create, start, stop Codespaces & launch agy, Claude Code, or Codex") },
+                        supportingContent = { Text("Antigravity, Claude Code & Codex ready with xKiro, FreeModel, Custom API & Bedrock") },
                     )
-                    if (!config.isConnected) {
-                        formItem {
-                            FilledTonalButton(
-                                onClick = { context.openUrl("https://github.com/settings/tokens") },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Create GitHub Token in Browser")
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -252,30 +365,66 @@ fun GitHubHubPage() {
         GitHubRepoBranchSheet(
             gitHubConfig = config,
             gitHubClient = gitHubClient,
-            currentRepo = selectedRepo,
-            currentBranch = selectedBranch,
-            currentBaseBranch = selectedBaseBranch,
-            currentAgentEnabled = agentEnabled,
-            onSelect = { repo, branch, baseBranch, enabled ->
-                selectedRepo = repo
-                selectedBranch = branch
-                selectedBaseBranch = baseBranch
-                agentEnabled = enabled
+            currentRepo = activeRepo,
+            currentBranch = activeBranch,
+            currentBaseBranch = activeBaseBranch,
+            currentAgentEnabled = true,
+            onSelect = { repo, branch, baseBranch, _ ->
+                scope.launch {
+                    settingsStore.update { current ->
+                        current.copy(
+                            gitHubConfig = current.gitHubConfig.copy(
+                                activeRepo = repo.orEmpty(),
+                                activeBranch = branch.orEmpty(),
+                                activeBaseBranch = baseBranch?.ifBlank { "main" } ?: "main",
+                            )
+                        )
+                    }
+                    if (!repo.isNullOrBlank()) {
+                        toaster.show("Active workspace: $repo ($branch)", type = ToastType.Success)
+                    } else {
+                        toaster.show("Active workspace cleared", type = ToastType.Info)
+                    }
+                }
                 showRepoPicker = false
             },
             onOpenGitHubSettings = {
                 showRepoPicker = false
                 navController.navigate(Screen.SettingGitHub)
             },
+            onCreateNewProject = {
+                showNewProjectSheet = true
+            },
             onDismiss = { showRepoPicker = false },
         )
     }
 
-    val activeRepo = selectedRepo
+    if (showNewProjectSheet) {
+        GitHubNewRepoSheet(
+            gitHubConfig = config,
+            gitHubClient = gitHubClient,
+            onCreated = { created ->
+                scope.launch {
+                    settingsStore.update { current ->
+                        current.copy(
+                            gitHubConfig = current.gitHubConfig.copy(
+                                activeRepo = created.fullName,
+                                activeBranch = created.defaultBranch,
+                                activeBaseBranch = created.defaultBranch,
+                            )
+                        )
+                    }
+                }
+                showNewProjectSheet = false
+            },
+            onDismiss = { showNewProjectSheet = false },
+        )
+    }
+
     if (showActionsSheet && !activeRepo.isNullOrBlank()) {
         GitHubActionsSheet(
             repoFullName = activeRepo,
-            branch = selectedBranch,
+            branch = activeBranch,
             gitHubConfig = config,
             gitHubClient = gitHubClient,
             onSendErrorToAgent = { prompt ->
@@ -288,6 +437,21 @@ fun GitHubHubPage() {
                 )
             },
             onDismiss = { showActionsSheet = false },
+        )
+    }
+
+    if (showCodespaceSheet && !activeRepo.isNullOrBlank()) {
+        GitHubCodespaceQuickSheet(
+            repoFullName = activeRepo,
+            branch = activeBranch,
+            gitHubConfig = config,
+            gitHubClient = gitHubClient,
+            codespacesClient = codespacesClient,
+            onOpenGitHubSettings = {
+                showCodespaceSheet = false
+                navController.navigate(Screen.SettingGitHub)
+            },
+            onDismiss = { showCodespaceSheet = false },
         )
     }
 }

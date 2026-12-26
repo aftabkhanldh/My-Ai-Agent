@@ -69,10 +69,17 @@ class UpdateChecker(
                             .build()
                     ).await()
                     response.use {
+                        if (it.code == 404) {
+                            return@use emptyUpdateInfo()
+                        }
                         if (!it.isSuccessful) {
                             throw Exception("No release available (HTTP ${it.code})")
                         }
                         val release = json.decodeFromString<GitHubLatestRelease>(it.body.string())
+                        val tag = release.tagName.removePrefix("v").trim()
+                        if (tag.isBlank()) {
+                            return@use emptyUpdateInfo()
+                        }
                         val downloads = release.assets
                             .filter { asset -> asset.name.endsWith(".apk", ignoreCase = true) }
                             .sortedBy { asset -> DeviceAbi.rankApkForDevice(asset.name) }
@@ -92,12 +99,14 @@ class UpdateChecker(
                             )
                         }
                         UpdateInfo(
-                            version = release.tagName.removePrefix("v"),
+                            version = tag,
                             publishedAt = release.publishedAt.orEmpty(),
                             changelog = release.body.orEmpty(),
                             downloads = annotatedDownloads,
                         )
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     throw Exception("Failed to check GitHub Releases", e)
                 }
@@ -106,6 +115,13 @@ class UpdateChecker(
     }.catch {
         emit(UiState.Error(it))
     }.flowOn(Dispatchers.IO)
+
+    private fun emptyUpdateInfo() = UpdateInfo(
+        version = BuildConfig.VERSION_NAME,
+        publishedAt = "",
+        changelog = "",
+        downloads = emptyList(),
+    )
 
     private fun formatBytes(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"

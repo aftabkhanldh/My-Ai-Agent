@@ -247,8 +247,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = {
                             val gh = settings.gitHubConfig
                             Text(
-                                if (gh.isConnected) "Connected as @${gh.login}"
-                                else "Connect PAT for repos, branches, diffs & Actions"
+                                if (gh.isConnected) {
+                                    val repoNote = if (gh.activeRepo.isNotBlank()) " · ${gh.activeRepo}" else ""
+                                    "Connected as @${gh.login}$repoNote"
+                                } else {
+                                    "One-tap GitHub OAuth or PAT for repos & Codespaces"
+                                }
                             )
                         },
                         headlineContent = { Text("GitHub") },

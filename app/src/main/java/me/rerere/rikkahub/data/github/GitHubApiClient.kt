@@ -87,23 +87,50 @@ class GitHubApiClient(
             path = "/user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=$perPage&page=$page",
         )
         val array = json.parseToJsonElement(body).jsonArray
-        array.map { item ->
-            val obj = item.jsonObject
-            val ownerObj = obj["owner"]?.jsonObject
-            val ownerLogin = ownerObj?.string("login").orEmpty()
-            val name = obj.string("name")
-            GitHubRepo(
-                fullName = obj.string("full_name").ifBlank { "$ownerLogin/$name" },
-                owner = ownerLogin,
-                name = name,
-                description = obj.string("description"),
-                isPrivate = obj.boolean("private"),
-                defaultBranch = obj.string("default_branch").ifBlank { "main" },
-                htmlUrl = obj.string("html_url"),
-                updatedAt = obj.string("updated_at"),
-                language = obj.stringOrNull("language"),
-            )
+        array.map { item -> parseRepo(item.jsonObject) }
+    }
+
+    suspend fun createRepository(
+        config: GitHubConfig,
+        name: String,
+        description: String = "",
+        isPrivate: Boolean = true,
+        autoInit: Boolean = true,
+        gitignoreTemplate: String? = null,
+    ): GitHubRepo = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        require(cleanName.isNotBlank()) { "Repository name cannot be empty" }
+        require(REPO_NAME_REGEX.matches(cleanName)) {
+            "Use letters, numbers, '.', '-', or '_' for repository name"
         }
+        val payload = buildJsonObject {
+            put("name", cleanName)
+            if (description.isNotBlank()) put("description", description.trim())
+            put("private", isPrivate)
+            put("auto_init", autoInit)
+            if (!gitignoreTemplate.isNullOrBlank() && !gitignoreTemplate.equals("None", ignoreCase = true)) {
+                put("gitignore_template", gitignoreTemplate.trim())
+            }
+        }
+        val body = executePost(config, "/user/repos", payload.toString())
+        parseRepo(json.parseToJsonElement(body).jsonObject)
+    }
+
+    private fun parseRepo(obj: JsonObject): GitHubRepo {
+        val ownerObj = obj["owner"]?.jsonObject
+        val ownerLogin = ownerObj?.string("login").orEmpty()
+        val repoName = obj.string("name")
+        return GitHubRepo(
+            fullName = obj.string("full_name").ifBlank { "$ownerLogin/$repoName" },
+            owner = ownerLogin,
+            name = repoName,
+            description = obj.string("description"),
+            isPrivate = obj.boolean("private"),
+            defaultBranch = obj.string("default_branch").ifBlank { "main" },
+            htmlUrl = obj.string("html_url"),
+            updatedAt = obj.string("updated_at"),
+            language = obj.stringOrNull("language"),
+        )
     }
 
     suspend fun listBranches(
@@ -246,9 +273,18 @@ class GitHubApiClient(
         val size = obj.long("size")
         val encoding = obj.string("encoding")
         val rawContent = obj.string("content")
+        if (size > MAX_BLOB_FETCH_BYTES) {
+            return@withContext GitHubFileContent(
+                path = cleanPath,
+                sha = sha,
+                size = size,
+                content = "",
+                isBinary = true,
+            )
+        }
         val bytes = when {
             rawContent.isEmpty() && size > 0L -> {
-                // GitHub contents API omits inline content for files >1MB; fall back to blob endpoint.
+                // GitHub contents API omits inline content for files >1MB; fall back to blob endpoint (bounded).
                 val blobBody = executeGet(
                     config = config,
                     path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/git/blobs/${encSeg(sha)}",
@@ -262,11 +298,19 @@ class GitHubApiClient(
             else -> rawContent.toByteArray(StandardCharsets.UTF_8)
         }
         val isBinary = bytes.take(4096).any { it == 0.toByte() }
+        val text = if (isBinary) {
+            ""
+        } else if (bytes.size > MAX_TEXT_FILE_BYTES) {
+            val truncated = String(bytes, 0, MAX_TEXT_FILE_BYTES, StandardCharsets.UTF_8)
+            "$truncated\n\n... [truncated at ${MAX_TEXT_FILE_BYTES / 1024} KB of ${bytes.size / 1024} KB for 2GB RAM safety]"
+        } else {
+            String(bytes, StandardCharsets.UTF_8)
+        }
         GitHubFileContent(
             path = cleanPath,
             sha = sha,
             size = size,
-            content = if (isBinary) "" else String(bytes, StandardCharsets.UTF_8),
+            content = text,
             isBinary = isBinary,
         )
     }
@@ -563,6 +607,88 @@ class GitHubApiClient(
         }
     }
 
+    suspend fun listWorkflows(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+    ): List<GitHubWorkflow> = withContext(Dispatchers.IO) {
+        val body = executeGet(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/actions/workflows?per_page=50",
+        )
+        val root = json.parseToJsonElement(body).jsonObject
+        val items = root["workflows"]?.jsonArray ?: JsonArray(emptyList())
+        items.map { item ->
+            val obj = item.jsonObject
+            GitHubWorkflow(
+                id = obj.long("id"),
+                name = obj.string("name"),
+                path = obj.string("path"),
+                state = obj.string("state"),
+                htmlUrl = obj.string("html_url"),
+            )
+        }
+    }
+
+    suspend fun dispatchWorkflow(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        workflowIdOrFile: String,
+        ref: String,
+        inputs: Map<String, String> = emptyMap(),
+    ): Unit = withContext(Dispatchers.IO) {
+        val cleanWorkflow = workflowIdOrFile.trim()
+        require(cleanWorkflow.isNotBlank()) { "Workflow file name or ID is required" }
+        val cleanRef = ref.trim()
+        require(cleanRef.isNotBlank()) { "Target branch/ref is required" }
+        val payload = buildJsonObject {
+            put("ref", cleanRef)
+            if (inputs.isNotEmpty()) {
+                put(
+                    "inputs",
+                    buildJsonObject {
+                        inputs.forEach { (k, v) -> put(k, v) }
+                    },
+                )
+            }
+        }
+        val request = buildRequest(
+            baseUrl = config.apiBaseUrl,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/actions/workflows/${encSeg(cleanWorkflow)}/dispatches",
+            token = config.accessToken,
+        )
+            .newBuilder()
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                throw parseApiError(response.code, body)
+            }
+        }
+    }
+
+    suspend fun rerunFailedJobs(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        runId: Long,
+    ): Unit = withContext(Dispatchers.IO) {
+        require(runId > 0L) { "runId must be positive" }
+        val request = buildRequest(
+            baseUrl = config.apiBaseUrl,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/actions/runs/$runId/rerun-failed-jobs",
+            token = config.accessToken,
+        )
+            .newBuilder()
+            .post("{}".toRequestBody(jsonMediaType))
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                throw parseApiError(response.code, body)
+            }
+        }
+    }
+
     private fun executeGet(config: GitHubConfig, path: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
         return executeText(request)
@@ -745,6 +871,9 @@ class GitHubApiClient(
     }
 
     companion object {
+        private val REPO_NAME_REGEX = Regex("^[A-Za-z0-9._-]+$")
+        private const val MAX_BLOB_FETCH_BYTES = 2 * 1024 * 1024L
+        private const val MAX_TEXT_FILE_BYTES = 512 * 1024
         private const val MAX_LOG_ZIP_BYTES = 12 * 1024 * 1024
         private const val MAX_SINGLE_LOG_BYTES = 2 * 1024 * 1024
         private const val MAX_EXTRACTED_LOG_BYTES = 6 * 1024 * 1024

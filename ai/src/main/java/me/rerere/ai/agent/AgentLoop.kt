@@ -67,15 +67,24 @@ internal class AgentLoop(
         }
     }
 
+    // Tracks consecutive malformed-argument responses per tool so the model gets 1 schema-correction retry.
+    private val consecutiveMalformedByTool = mutableMapOf<String, Int>()
+
     // 新的工具调用按定义判断是否需要审批，需要的标为 Pending；返回仍在等待审批的调用
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
         val updated = current.copy(
             parts = current.parts.map { part ->
                 if (part is UIMessagePart.Tool && !part.isExecuted &&
-                    part.approvalState == ToolApprovalState.Auto &&
-                    findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true
+                    part.approvalState == ToolApprovalState.Auto
                 ) {
-                    part.copy(approvalState = ToolApprovalState.Pending)
+                    val def = findTool(part.toolName)
+                    val sanitized = def?.let { ToolArgsSanitizer.sanitize(part.input, it.parameters(), json) }
+                    val needs = if (def != null && sanitized is ToolArgsSanitizer.Result.Ok) {
+                        def.needsApproval.invoke(sanitized.element)
+                    } else {
+                        false
+                    }
+                    if (needs) part.copy(approvalState = ToolApprovalState.Pending) else part
                 } else {
                     part
                 }
@@ -210,8 +219,32 @@ internal class AgentLoop(
 
     private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
         val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
-        val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
-            .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
+        val sanitized = ToolArgsSanitizer.sanitize(tool.input, definition.parameters(), json)
+        val args = when (sanitized) {
+            is ToolArgsSanitizer.Result.Ok -> {
+                consecutiveMalformedByTool.remove(tool.toolName)
+                sanitized.element
+            }
+            is ToolArgsSanitizer.Result.Invalid -> {
+                val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
+                consecutiveMalformedByTool[tool.toolName] = attempts
+                val payload = buildJsonObject {
+                    put("error", "Invalid tool arguments JSON for ${tool.toolName}: ${sanitized.reason}")
+                    put("expected_schema", sanitized.expectedSchema)
+                    put("retry_attempt", attempts)
+                    put("retry_allowed", attempts <= 1)
+                    put(
+                        "instruction",
+                        if (attempts <= 1) {
+                            "Fix the JSON arguments to match expected_schema and call ${tool.toolName} again (retry 1/1)."
+                        } else {
+                            "Arguments were invalid twice. Do not keep retrying with broken JSON; explain the issue clearly to the user."
+                        },
+                    )
+                }.toString()
+                return listOf(UIMessagePart.Text(payload))
+            }
+        }
         definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
     } catch (e: CancellationException) {
         // 取消必须向上传播，否则停止生成会被误报为工具执行错误

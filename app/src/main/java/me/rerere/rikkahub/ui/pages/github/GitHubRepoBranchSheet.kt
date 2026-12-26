@@ -64,6 +64,7 @@ fun GitHubRepoBranchSheet(
     currentAgentEnabled: Boolean,
     onSelect: (repo: String?, branch: String?, baseBranch: String?, agentEnabled: Boolean) -> Unit,
     onOpenGitHubSettings: () -> Unit,
+    onCreateNewProject: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -214,11 +215,23 @@ fun GitHubRepoBranchSheet(
                 OutlinedTextField(
                     value = repoFilter,
                     onValueChange = { repoFilter = it },
-                    placeholder = { Text("Filter repositories…") },
+                    placeholder = { Text("Search repositories…") },
                     singleLine = true,
                     leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (onCreateNewProject != null) {
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onCreateNewProject()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("  New Project Repository")
+                    }
+                }
                 if (loadingRepos) {
                     Row(
                         modifier = Modifier
@@ -254,17 +267,18 @@ fun GitHubRepoBranchSheet(
                     } else {
                         LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                             items(filtered, key = { it.fullName }) { repo ->
+                                val isActive = repo.fullName.equals(currentRepo, ignoreCase = true)
                                 Surface(
                                     onClick = {
                                         selectedRepo = repo
-                                        selectedBranch = if (repo.fullName == currentRepo && !currentBranch.isNullOrBlank()) {
+                                        selectedBranch = if (isActive && !currentBranch.isNullOrBlank()) {
                                             currentBranch
                                         } else {
                                             repo.defaultBranch
                                         }
                                     },
-                                    color = if (repo.fullName == currentRepo) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                     } else {
                                         MaterialTheme.colorScheme.surface
                                     },
@@ -279,22 +293,29 @@ fun GitHubRepoBranchSheet(
                                             )
                                         },
                                         supportingContent = {
+                                            val updated = repo.updatedAt.take(10).takeIf { it.length == 10 }
                                             val meta = listOfNotNull(
+                                                if (isActive) "Active" else null,
                                                 if (repo.isPrivate) "Private" else "Public",
-                                                "default: ${repo.defaultBranch}",
                                                 repo.language,
+                                                updated?.let { "Updated $it" },
+                                                "branch: ${repo.defaultBranch}",
                                             ).joinToString(" · ")
                                             Text(
-                                                repo.description.ifBlank { meta },
-                                                maxLines = 1,
+                                                text = if (repo.description.isNotBlank()) "${repo.description} · $meta" else meta,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         },
                                         leadingContent = {
-                                            Icon(HugeIcons.Github, contentDescription = null)
+                                            Icon(
+                                                HugeIcons.Github,
+                                                contentDescription = null,
+                                                tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         },
-                                        trailingContent = if (repo.fullName == currentRepo) {
-                                            { Icon(HugeIcons.Tick02, contentDescription = "Selected") }
+                                        trailingContent = if (isActive) {
+                                            { Icon(HugeIcons.Tick02, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary) }
                                         } else null,
                                     )
                                 }
