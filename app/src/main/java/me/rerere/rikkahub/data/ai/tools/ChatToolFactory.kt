@@ -48,6 +48,7 @@ class ChatToolFactory(
     private val backgroundShellManager: BackgroundShellManager,
     private val gitHubClient: me.rerere.rikkahub.data.github.GitHubApiClient,
     private val gitHubStagingStore: me.rerere.rikkahub.data.github.GitHubStagingStore,
+    private val apiConnectorClient: me.rerere.rikkahub.data.connectors.ApiConnectorClient,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -86,6 +87,9 @@ class ChatToolFactory(
                         defaultBranch = githubBaseBranch,
                     )
                 )
+            }
+            if (settings.apiConnectors.isNotEmpty()) {
+                addAll(createApiConnectorTools(settings.apiConnectors, apiConnectorClient))
             }
             if (assistant.enabledSkills.isNotEmpty()) {
                 addAll(

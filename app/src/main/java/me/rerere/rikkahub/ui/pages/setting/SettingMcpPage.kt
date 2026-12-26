@@ -356,15 +356,34 @@ private fun McpServerItem(
                 }
             }
 
+            val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+            val hasOAuthToken = !item.commonOptions.oauth?.accessToken.isNullOrBlank() ||
+                !item.commonOptions.oauth?.clientId.isNullOrBlank()
             ItemActionMenu(
-                actions = listOf(
-                    ItemAction(
-                        text = stringResource(R.string.delete),
-                        icon = HugeIcons.Delete01,
-                        destructive = true,
-                        onClick = { showDeleteDialog = true },
-                    ),
-                )
+                actions = buildList {
+                    if (hasOAuthToken) {
+                        add(
+                            ItemAction(
+                                text = "Disconnect OAuth",
+                                icon = HugeIcons.AlertCircle,
+                                destructive = true,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        mcpManager.clearAuthorization(item)
+                                    }
+                                },
+                            )
+                        )
+                    }
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.delete),
+                            icon = HugeIcons.Delete01,
+                            destructive = true,
+                            onClick = { showDeleteDialog = true },
+                        )
+                    )
+                }
             )
         }
     }

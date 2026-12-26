@@ -153,6 +153,9 @@ class SettingsStore internal constructor(
         // GitHub (encrypted at rest: PAT token)
         val GITHUB_CONFIG = stringPreferencesKey("github_config")
 
+        // Custom REST API Connectors (encrypted at rest: API keys, passwords, headers)
+        val API_CONNECTORS = stringPreferencesKey("api_connectors")
+
         // WebDAV
         val WEBDAV_CONFIG = stringPreferencesKey("webdav_config")
 

@@ -108,6 +108,7 @@ val appModule = module {
             backgroundShellManager = get(),
             gitHubClient = get(),
             gitHubStagingStore = get(),
+            apiConnectorClient = get(),
         )
     }
 

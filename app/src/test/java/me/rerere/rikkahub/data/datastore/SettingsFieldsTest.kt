@@ -60,12 +60,15 @@ class SettingsFieldsTest {
         val providersRaw = stored[SettingsStore.PROVIDERS]!!
         val webPasswordRaw = stored[SettingsStore.WEB_SERVER_ACCESS_PASSWORD]!!
         val githubRaw = stored[SettingsStore.GITHUB_CONFIG]!!
+        val apiConnectorsRaw = stored[SettingsStore.API_CONNECTORS]!!
         assertFalse(providersRaw.contains("sk-super-secret"))
         assertFalse(webPasswordRaw.contains("pw-super-secret"))
         assertFalse(githubRaw.contains("ghp_test_sample_token"))
+        assertFalse(apiConnectorsRaw.contains("api-secret-999"))
         assertEquals(true, TestSecretCodec.isEncrypted(providersRaw))
         assertEquals(true, TestSecretCodec.isEncrypted(webPasswordRaw))
         assertEquals(true, TestSecretCodec.isEncrypted(githubRaw))
+        assertEquals(true, TestSecretCodec.isEncrypted(apiConnectorsRaw))
         assertEquals(secretSample, stored.toSettings(TestSecretCodec))
     }
 
@@ -195,6 +198,14 @@ private val SAMPLE = Settings(
         accessToken = "ghp_test_sample_token",
         login = "octocat",
     ),
+    apiConnectors = listOf(
+        me.rerere.rikkahub.data.connectors.ApiConnectorConfig(
+            id = id(32),
+            name = "Demo API",
+            baseUrl = "https://api.example.com",
+            apiKey = "api-secret-999",
+        )
+    ),
     webDavConfig = WebDavConfig(url = "https://dav.example.com"),
     s3Config = S3Config(bucket = "backup"),
     uploadS3Config = S3Config(bucket = "upload"),
@@ -251,6 +262,7 @@ private val STORED_KEYS = setOf(
     "search_selected",
     "mcp_servers",
     "github_config",
+    "api_connectors",
     "webdav_config",
     "s3_config",
     "upload_s3_config",

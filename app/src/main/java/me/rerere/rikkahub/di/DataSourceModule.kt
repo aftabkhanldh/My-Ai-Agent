@@ -141,7 +141,14 @@ val dataSourceModule = module {
         MessageFtsManager(get())
     }
 
-    single { McpManager(settingsStore = get(), appScope = get(), filesManager = get()) }
+    single {
+        McpManager(
+            settingsStore = get(),
+            appScope = get(),
+            filesManager = get(),
+            okHttpClient = get(),
+        )
+    }
 
     single {
         MemoryConsolidator(
@@ -334,5 +341,9 @@ val dataSourceModule = module {
 
     single {
         me.rerere.rikkahub.data.github.GitHubStagingStore()
+    }
+
+    single {
+        me.rerere.rikkahub.data.connectors.ApiConnectorClient(okHttpClient = get())
     }
 }

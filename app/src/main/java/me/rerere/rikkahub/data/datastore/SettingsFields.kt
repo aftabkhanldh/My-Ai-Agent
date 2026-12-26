@@ -201,6 +201,9 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // GitHub (encrypted at rest: Personal Access Token)
         encryptedJson(GITHUB_CONFIG, Settings::gitHubConfig) { copy(gitHubConfig = it) },
 
+        // Custom REST API Connectors (encrypted at rest: API keys, passwords, custom headers)
+        encryptedJson(API_CONNECTORS, Settings::apiConnectors) { copy(apiConnectors = it) },
+
         // WebDAV (encrypted at rest: password)
         encryptedJson(WEBDAV_CONFIG, Settings::webDavConfig) { copy(webDavConfig = it) },
 
