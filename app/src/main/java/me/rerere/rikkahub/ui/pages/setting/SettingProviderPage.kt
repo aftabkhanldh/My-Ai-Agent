@@ -578,8 +578,9 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
     val templates = remember {
         listOf(
             ProviderSetting.OpenAI(),
-            ProviderSetting.Google(),
             ProviderSetting.Claude(),
+            ProviderSetting.Google(),
+            ProviderSetting.Bedrock(),
             ProviderSetting.ChatGPT(),
             ProviderSetting.Grok(),
         )
@@ -648,12 +649,12 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
     }
 }
 
-// 类型的显示名，和用户可改的 ProviderSetting.name 分开
 @Composable
 private fun ProviderSetting.typeName(): String = when (this) {
     is ProviderSetting.OpenAI -> "OpenAI"
     is ProviderSetting.Google -> "Google"
     is ProviderSetting.Claude -> "Claude"
+    is ProviderSetting.Bedrock -> "AWS Bedrock"
     is ProviderSetting.ChatGPT -> stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
     is ProviderSetting.Grok -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
 }

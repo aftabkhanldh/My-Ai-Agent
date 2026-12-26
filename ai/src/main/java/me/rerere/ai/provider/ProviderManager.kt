@@ -1,6 +1,7 @@
 package me.rerere.ai.provider
 
 import android.content.Context
+import me.rerere.ai.provider.providers.bedrock.BedrockProvider
 import me.rerere.ai.provider.providers.chatgpt.ChatGPTProvider
 import me.rerere.ai.provider.providers.claude.ClaudeProvider
 import me.rerere.ai.provider.providers.google.GoogleProvider
@@ -27,6 +28,7 @@ class ProviderManager(
         registerProvider("openai", OpenAIProvider(client, context))
         registerProvider("google", GoogleProvider(client, context))
         registerProvider("claude", ClaudeProvider(client, context))
+        registerProvider("bedrock", BedrockProvider(client))
         registerProvider("chatgpt", ChatGPTProvider(client, accountCredentials))
         registerProvider("grok", GrokProvider(client, accountCredentials))
     }
@@ -63,6 +65,7 @@ class ProviderManager(
             is ProviderSetting.OpenAI -> getProvider("openai")
             is ProviderSetting.Google -> getProvider("google")
             is ProviderSetting.Claude -> getProvider("claude")
+            is ProviderSetting.Bedrock -> getProvider("bedrock")
             is ProviderSetting.ChatGPT -> getProvider("chatgpt")
             is ProviderSetting.Grok -> getProvider("grok")
         } as Provider<T>

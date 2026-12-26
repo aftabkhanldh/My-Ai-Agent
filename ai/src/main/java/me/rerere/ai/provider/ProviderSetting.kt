@@ -45,6 +45,7 @@ val ProviderSetting.supportsBuiltInSearch: Boolean
         is ProviderSetting.OpenAI -> useResponseApi
         is ProviderSetting.Google -> true
         is ProviderSetting.Claude -> true
+        is ProviderSetting.Bedrock -> false
         is ProviderSetting.Account -> true
     }
 
@@ -219,6 +220,54 @@ sealed class ProviderSetting {
         }
     }
 
+    @Serializable
+    @SerialName("bedrock")
+    data class Bedrock(
+        override var id: Uuid = Uuid.random(),
+        override var enabled: Boolean = true,
+        override var name: String = "AWS Bedrock",
+        override var models: List<Model> = emptyList(),
+        override val quotaQuery: QuotaQuery = QuotaQuery(),
+        override val customHeaders: List<CustomHeader> = emptyList(),
+        @Transient override val builtIn: Boolean = false,
+        @Transient override val description: @Composable (() -> Unit) = {},
+        @Transient override val shortDescription: @Composable (() -> Unit) = {},
+        // Optional Bedrock API Key (Bearer token) when useBearerToken is enabled
+        override var apiKey: String = "",
+        // Optional custom runtime endpoint override (defaults to https://bedrock-runtime.{region}.amazonaws.com)
+        override var baseUrl: String = "",
+        var region: String = "us-east-1",
+        var accessKeyId: String = "",
+        var secretAccessKey: String = "",
+        var sessionToken: String = "",
+        var useBearerToken: Boolean = false,
+        var promptCaching: Boolean = false,
+    ) : ApiKey() {
+        override fun withQuotaQuery(query: QuotaQuery): ApiKey = copy(quotaQuery = query)
+
+        override fun copyProvider(
+            id: Uuid,
+            enabled: Boolean,
+            name: String,
+            models: List<Model>,
+            customHeaders: List<CustomHeader>,
+            builtIn: Boolean,
+            description: @Composable (() -> Unit),
+            shortDescription: @Composable (() -> Unit),
+        ): ProviderSetting {
+            return this.copy(
+                id = id,
+                enabled = enabled,
+                name = name,
+                models = models,
+                customHeaders = customHeaders,
+                builtIn = builtIn,
+                description = description,
+                shortDescription = shortDescription,
+            )
+        }
+    }
+
     /** 用 API Key 鉴权、地址可以自填的提供商 */
     @Serializable
     sealed class ApiKey : ProviderSetting() {
@@ -327,6 +376,7 @@ sealed class ProviderSetting {
                 OpenAI::class,
                 Google::class,
                 Claude::class,
+                Bedrock::class,
             )
         }
     }

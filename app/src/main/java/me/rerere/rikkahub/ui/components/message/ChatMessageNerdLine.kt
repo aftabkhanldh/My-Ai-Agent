@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toJavaLocalDateTime
+import me.rerere.ai.core.CostEstimate
+import me.rerere.ai.core.ModelCostCalculator
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
@@ -51,6 +53,7 @@ import me.rerere.hugeicons.stroke.Repeat
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -60,9 +63,7 @@ import java.text.NumberFormat
 import java.time.Duration
 
 /**
- * 显示消息的技术统计信息（如 token 使用量），点击查看详情
- *
- * 多轮工具调用时 usage 是各步累计值，行内只显示最后一次请求的上下文占用，累计值放在详情里。
+ * Displays per-message token usage, speed, context occupancy, and real estimated cost (when pricing is known).
  */
 @Composable
 fun ChatMessageNerdLine(
@@ -75,9 +76,15 @@ fun ChatMessageNerdLine(
     if (!settings.displaySetting.showTokenUsage || usage == null) return
 
     val stats = remember(message) { message.nerdStats(usage) }
-    // 消息里的模型快照不带上下文窗口，只能从设置里按 ID 找；模型被删了就不显示窗口大小
-    val contextLength = remember(settings.providers, message.modelId) {
-        settings.findModelById(message.modelId)?.contextLength?.takeIf { it > 0 }
+    val modelInfo = remember(settings.providers, message.modelId) {
+        val model = settings.findModelById(message.modelId)
+        val hint = model?.findProvider(settings.providers)?.let { ModelCostCalculator.providerHint(it) }
+        model to hint
+    }
+    val model = modelInfo.first
+    val contextLength = model?.contextLength?.takeIf { it > 0 }
+    val costEstimate = remember(usage, model, modelInfo.second) {
+        model?.let { ModelCostCalculator.estimate(usage, it, modelInfo.second) }
     }
     var showDetails by rememberSaveable { mutableStateOf(false) }
 
@@ -113,6 +120,9 @@ fun ChatMessageNerdLine(
                         }
                     }
                 )
+                if (costEstimate != null) {
+                    Text(text = ModelCostCalculator.formatUsd(costEstimate.usd))
+                }
             }
         }
     }
@@ -121,6 +131,7 @@ fun ChatMessageNerdLine(
         UsageSheet(
             stats = stats,
             contextLength = contextLength,
+            costEstimate = costEstimate,
             onDismiss = { showDetails = false },
         )
     }
@@ -131,6 +142,7 @@ fun ChatMessageNerdLine(
 private fun UsageSheet(
     stats: NerdStats,
     contextLength: Int?,
+    costEstimate: CostEstimate?,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -162,6 +174,18 @@ private fun UsageSheet(
                 if (stats.durationMillis != null) {
                     usageItem(R.string.chat_message_usage_duration, "${(stats.durationMillis / 1000f).toFixed(1)}s")
                 }
+                item(
+                    headlineContent = { Text("Estimated Cost") },
+                    supportingContent = costEstimate?.let { est ->
+                        val source = if (est.isCustom) "Custom rate" else "models.dev rate"
+                        { Text("$source · In $${est.pricing.input}/1M · Out $${est.pricing.output}/1M") }
+                    },
+                    trailingContent = {
+                        UsageValue(
+                            text = costEstimate?.let { ModelCostCalculator.formatUsd(it.usd) } ?: "Price not set",
+                        )
+                    },
+                )
             }
         }
     }

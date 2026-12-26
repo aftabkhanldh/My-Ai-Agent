@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import me.rerere.ai.core.ModelCostCalculator
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.merge
 import me.rerere.ai.provider.Provider
@@ -19,7 +20,6 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "UsageRecorder"
 
-/** 用量从哪类请求来，按名称存进 usage_record.source */
 enum class UsageSource {
     CHAT,
     COMPRESSION,
@@ -30,7 +30,6 @@ enum class UsageSource {
     OCR,
 }
 
-/** 记录用量时附带的归属信息 */
 data class UsageTag(
     val source: UsageSource,
     val assistantId: Uuid? = null,
@@ -38,10 +37,7 @@ data class UsageTag(
 )
 
 /**
- * 把每次模型请求的 usage 写进 usage_record。
- *
- * 发起请求的地方用 [wrap] 包一层 provider，每次 generateText / streamText 结束时记一行；
- * 重试的每次尝试都是独立的请求，各记各的。写库在 [scope] 里异步进行，失败只打日志，不影响请求本身。
+ * Persists per-request token usage and real estimated USD cost (null when pricing is unavailable).
  */
 class UsageRecorder(
     private val dao: UsageRecordDAO,
@@ -52,6 +48,8 @@ class UsageRecorder(
 
     private fun record(tag: UsageTag, providerSetting: ProviderSetting, params: TextGenerationParams, usage: TokenUsage) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
+        val providerHint = ModelCostCalculator.providerHint(providerSetting)
+        val estimatedCostUsd = ModelCostCalculator.estimate(usage, params.model, providerHint)?.usd
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
             source = tag.source.name,
@@ -63,8 +61,8 @@ class UsageRecorder(
             promptTokens = usage.promptTokens,
             completionTokens = usage.completionTokens,
             cachedTokens = usage.cachedTokens,
+            estimatedCostUsd = estimatedCostUsd,
         )
-        // Room 的 suspend 写入自己会切到后台线程
         scope.launch {
             runCatching { dao.insert(record) }
                 .onFailure { Log.w(TAG, "Failed to record usage", it) }
@@ -90,7 +88,6 @@ class UsageRecorder(
         ): Flow<StreamChunk> {
             val upstream = delegate.streamText(providerSetting, messages, params)
             return flow {
-                // 同一次请求里的 usage 是逐步更新的快照，按 merge 合并；中途取消或出错时已经产生的用量也要记下
                 var usage: TokenUsage? = null
                 try {
                     upstream.collect { chunk ->

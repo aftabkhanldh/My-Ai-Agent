@@ -2,6 +2,7 @@ package me.rerere.ai.provider
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import me.rerere.ai.registry.ModelPricing
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -17,8 +18,10 @@ data class Model(
     val abilities: List<ModelAbility> = emptyList(),
     val tools: Set<BuiltInTools> = emptySet(),
     val providerOverwrite: ProviderSetting? = null,
-    // 上下文窗口大小(token)
+    // Context window size in tokens
     val contextLength: Int = 1_000_000,
+    // Optional user-defined USD pricing per 1M tokens (overrides models.dev catalog)
+    val customPricing: ModelPricing? = null,
 )
 
 /**

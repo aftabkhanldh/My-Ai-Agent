@@ -115,6 +115,7 @@ fun ProviderConfigure(
             is ProviderSetting.OpenAI -> ProviderConfigureOpenAI(provider, onEdit)
             is ProviderSetting.Google -> ProviderConfigureGoogle(provider, onEdit)
             is ProviderSetting.Claude -> ProviderConfigureClaude(provider, onEdit)
+            is ProviderSetting.Bedrock -> ProviderConfigureBedrock(provider, onEdit)
             is ProviderSetting.ChatGPT -> ProviderConfigureAccount(
                 provider = provider,
                 onEdit = onEdit,
@@ -137,16 +138,20 @@ fun ProviderConfigure(
 fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSetting {
     if (this::class == type) return this
 
-    // 账号凭据不能带到可以自填地址的类型上，从账号类转过来时 key、地址和额度查询都用目标类型的默认值
     val source = this as? ProviderSetting.ApiKey
     val apiKey = source?.apiKey.orEmpty()
     val targetDefaultBaseUrl = when (type) {
         ProviderSetting.OpenAI::class -> ProviderSetting.OpenAI().baseUrl
         ProviderSetting.Google::class -> ProviderSetting.Google().baseUrl
         ProviderSetting.Claude::class -> ProviderSetting.Claude().baseUrl
+        ProviderSetting.Bedrock::class -> ProviderSetting.Bedrock().baseUrl
         else -> error("Unsupported provider type: $type")
     }
-    val convertedBaseUrl = source?.baseUrl?.convertToTargetBaseUrl(targetDefaultBaseUrl) ?: targetDefaultBaseUrl
+    val convertedBaseUrl = if (type == ProviderSetting.Bedrock::class) {
+        ""
+    } else {
+        source?.baseUrl?.convertToTargetBaseUrl(targetDefaultBaseUrl) ?: targetDefaultBaseUrl
+    }
 
     val converted: ProviderSetting.ApiKey = when (type) {
         ProviderSetting.OpenAI::class -> ProviderSetting.OpenAI(
@@ -167,9 +172,14 @@ fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSettin
             description = this.description, shortDescription = this.shortDescription,
             apiKey = apiKey, baseUrl = convertedBaseUrl
         )
+        ProviderSetting.Bedrock::class -> ProviderSetting.Bedrock(
+            id = this.id, enabled = this.enabled, name = this.name, models = this.models,
+            customHeaders = this.customHeaders, builtIn = this.builtIn,
+            description = this.description, shortDescription = this.shortDescription,
+            apiKey = apiKey, baseUrl = convertedBaseUrl
+        )
         else -> error("Unsupported provider type: $type")
     }
-    // 沿用用户配的额度查询
     return source?.let { converted.withQuotaQuery(it.quotaQuery) } ?: converted
 }
 
@@ -182,6 +192,7 @@ internal fun ProviderSetting.ApiKey.defaultBaseUrlForReset(): String {
         is ProviderSetting.OpenAI -> ProviderSetting.OpenAI().baseUrl
         is ProviderSetting.Google -> ProviderSetting.Google().baseUrl
         is ProviderSetting.Claude -> ProviderSetting.Claude().baseUrl
+        is ProviderSetting.Bedrock -> ProviderSetting.Bedrock().baseUrl
     }
 }
 
@@ -665,3 +676,84 @@ private fun ProviderConfigureGoogle(
         }
     }
 }
+
+@Composable
+private fun ProviderConfigureBedrock(
+    provider: ProviderSetting.Bedrock,
+    onEdit: (provider: ProviderSetting) -> Unit,
+) {
+    CardGroup {
+        nameItem(provider, onEdit)
+        formItem(headlineContent = { Text("AWS Region") }) {
+            OutlinedTextField(
+                value = provider.region,
+                onValueChange = { onEdit(provider.copy(region = it.trim())) },
+                placeholder = { Text("us-east-1, ap-south-1, ...") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+        }
+        switchItem(
+            checked = provider.useBearerToken,
+            onCheckedChange = { onEdit(provider.copy(useBearerToken = it)) },
+            headlineContent = { Text("Use Bedrock API Key (Bearer Token)") },
+            supportingContent = { Text("Turn off for IAM Access Key ID + Secret Access Key (SigV4)") },
+        )
+        if (provider.useBearerToken) {
+            apiKeyItem(provider.apiKey) { onEdit(provider.copy(apiKey = it)) }
+        } else {
+            formItem(headlineContent = { Text("AWS Access Key ID") }) {
+                OutlinedTextField(
+                    value = provider.accessKeyId,
+                    onValueChange = { onEdit(provider.copy(accessKeyId = it.trim())) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+            }
+            formItem(headlineContent = { Text("AWS Secret Access Key") }) {
+                var visible by remember { mutableStateOf(false) }
+                OutlinedTextField(
+                    value = provider.secretAccessKey,
+                    onValueChange = { onEdit(provider.copy(secretAccessKey = it.trim())) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { visible = !visible }) {
+                            Icon(if (visible) HugeIcons.ViewOff else HugeIcons.View, null)
+                        }
+                    },
+                )
+            }
+            formItem(headlineContent = { Text("AWS Session Token (Optional)") }) {
+                OutlinedTextField(
+                    value = provider.sessionToken,
+                    onValueChange = { onEdit(provider.copy(sessionToken = it.trim())) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+            }
+        }
+        formItem(headlineContent = { Text("Custom Endpoint URL (Optional)") }) {
+            OutlinedTextField(
+                value = provider.baseUrl,
+                onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
+                placeholder = { Text("https://bedrock-runtime.${provider.region.ifBlank { "us-east-1" }}.amazonaws.com") },
+                isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+        }
+    }
+
+    CardGroup {
+        switchItem(
+            checked = provider.promptCaching,
+            onCheckedChange = { onEdit(provider.copy(promptCaching = it)) },
+            headlineContent = { Text("Prompt Caching (cachePoint)") },
+            supportingContent = { Text("Sends Bedrock cachePoint blocks for supported models") },
+        )
+    }
+}
+

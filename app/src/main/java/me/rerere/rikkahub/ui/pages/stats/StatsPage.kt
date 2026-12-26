@@ -148,10 +148,31 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                             UsageTrendCard(usage = usage, modifier = Modifier.padding(horizontal = 8.dp))
                         }
                         item {
-                            RankingCard(
+                            CostRankingCard(
+                                title = "By Provider",
+                                items = usage.providers.map { provider ->
+                                    CostRankingItem(
+                                        label = provider.name,
+                                        tokens = provider.totalTokens,
+                                        costUsd = provider.estimatedCostUsd,
+                                        pricedRequests = provider.pricedRequests,
+                                        totalRequests = provider.totalRequests,
+                                    )
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                        item {
+                            CostRankingCard(
                                 title = stringResource(R.string.stats_page_by_model),
                                 items = usage.models.map { model ->
-                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to model.totalTokens
+                                    CostRankingItem(
+                                        label = model.name ?: stringResource(R.string.stats_page_unknown_model),
+                                        tokens = model.totalTokens,
+                                        costUsd = model.estimatedCostUsd,
+                                        pricedRequests = model.pricedRequests,
+                                        totalRequests = model.totalRequests,
+                                    )
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
@@ -461,6 +482,21 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
                 },
             )
         }
+        val costValue = totals.estimatedCostUsd?.let {
+            me.rerere.ai.core.ModelCostCalculator.formatUsd(it)
+        } ?: "—"
+        val costLabel = when {
+            totals.pricedRequestCount == 0 -> "Estimated Cost (no pricing data)"
+            totals.pricedRequestCount < totals.requestCount ->
+                "Estimated Cost (${totals.pricedRequestCount}/${totals.requestCount} requests priced)"
+            else -> "Estimated Cost (${totals.requestCount} requests)"
+        }
+        StatCard(
+            modifier = Modifier.fillMaxWidth(),
+            icon = HugeIcons.ChartColumn,
+            label = costLabel,
+            value = costValue,
+        )
     }
 }
 
@@ -631,6 +667,59 @@ private fun UsageColumnChart(
     }
 }
 
+private data class CostRankingItem(
+    val label: String,
+    val tokens: Long,
+    val costUsd: Double?,
+    val pricedRequests: Int,
+    val totalRequests: Int,
+)
+
+@Composable
+private fun CostRankingCard(title: String, items: List<CostRankingItem>, modifier: Modifier = Modifier) {
+    val otherLabel = stringResource(R.string.stats_page_other)
+    val rows = remember(items, otherLabel) {
+        val sorted = items.filter { it.tokens > 0 }.sortedByDescending { it.tokens }
+        if (sorted.size <= RANKING_LIMIT) {
+            sorted
+        } else {
+            val rest = sorted.drop(RANKING_LIMIT - 1)
+            val restCosts = rest.mapNotNull { it.costUsd }
+            sorted.take(RANKING_LIMIT - 1) + CostRankingItem(
+                label = otherLabel,
+                tokens = rest.sumOf { it.tokens },
+                costUsd = if (restCosts.isNotEmpty()) restCosts.sum() else null,
+                pricedRequests = rest.sumOf { it.pricedRequests },
+                totalRequests = rest.sumOf { it.totalRequests },
+            )
+        }
+    }
+    if (rows.isEmpty()) return
+    val total = rows.sumOf { it.tokens }
+    val max = rows.maxOf { it.tokens }
+
+    Card(modifier = modifier.fillMaxWidth(), colors = CustomColors.cardColorsOnSurfaceContainer) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            rows.forEach { item ->
+                val costSuffix = item.costUsd?.let {
+                    " · ${me.rerere.ai.core.ModelCostCalculator.formatUsd(it)}"
+                } ?: ""
+                RankingRow(
+                    label = item.label,
+                    tokens = item.tokens,
+                    fraction = item.tokens.toFloat() / max,
+                    share = item.tokens.toFloat() / total,
+                    extraSuffix = costSuffix,
+                )
+            }
+        }
+    }
+}
+
 /** 单色横向条形排行，条长按第一名缩放，右侧标出用量和占比 */
 @Composable
 private fun RankingCard(title: String, items: List<Pair<String, Long>>, modifier: Modifier = Modifier) {
@@ -666,7 +755,7 @@ private fun RankingCard(title: String, items: List<Pair<String, Long>>, modifier
 }
 
 @Composable
-private fun RankingRow(label: String, tokens: Long, fraction: Float, share: Float) {
+private fun RankingRow(label: String, tokens: Long, fraction: Float, share: Float, extraSuffix: String = "") {
     val barColor = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
@@ -681,7 +770,7 @@ private fun RankingRow(label: String, tokens: Long, fraction: Float, share: Floa
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "${formatTokens(tokens)} · ${"%.0f".format(share * 100)}%",
+                text = "${formatTokens(tokens)} · ${"%.0f".format(share * 100)}%$extraSuffix",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

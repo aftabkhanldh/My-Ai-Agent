@@ -108,9 +108,13 @@ private class FakeUsageRecordDAO : UsageRecordDAO {
 
     override suspend fun getTotals(since: Long) = UsageTotals()
 
+    override suspend fun getConversationTotals(conversationId: String) = UsageTotals()
+
     override suspend fun getTotalsByBucket(format: String, since: Long) = emptyList<UsageBucket>()
 
     override suspend fun getTotalsByModel(since: Long) = emptyList<ModelUsage>()
+
+    override suspend fun getTotalsByProvider(since: Long) = emptyList<me.rerere.rikkahub.data.db.dao.ProviderUsage>()
 
     override suspend fun getRequestCountPerDay(source: String, since: Long) = emptyList<DayCount>()
 

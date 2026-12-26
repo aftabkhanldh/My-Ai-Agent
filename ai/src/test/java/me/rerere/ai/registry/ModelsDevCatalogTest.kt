@@ -161,13 +161,15 @@ class ModelsDevCatalogTest {
         val output = ByteArrayOutputStream()
         catalog.encodeTo(output)
         val encoded = output.toString(Charsets.UTF_8)
-        assertFalse(encoded.contains("cost"))
+        assertEquals(true, encoded.contains("cost"))
         assertFalse(encoded.contains("pdf"))
 
         val decoded = ModelsDevCatalog.decode(encoded.byteInputStream())
         assertEquals(catalog.size, decoded.size)
         assertEquals(visionInput, decoded.find("kimi-k3")!!.inputModalities)
         assertEquals(1_000_000, decoded.find("claude-sonnet-4-5")!!.contextLength)
+        assertEquals(3.0, decoded.findPricing("claude-sonnet-4-5", "anthropic")!!.input, 0.0001)
+        assertEquals(15.0, decoded.findPricing("claude-sonnet-4-5", "anthropic")!!.output, 0.0001)
         assertEquals(visionInput, decoded.find("gemini-2.5-flash-image")!!.outputModalities)
     }
 

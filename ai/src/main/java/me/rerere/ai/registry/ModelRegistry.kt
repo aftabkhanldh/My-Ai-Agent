@@ -731,6 +731,9 @@ object ModelRegistry {
         this.catalog = catalog
     }
 
+    fun findPricing(modelId: String, providerHint: String? = null): ModelPricing? =
+        catalog?.findPricing(modelId, providerHint)
+
     val MODEL_INPUT_MODALITIES = ModelData { modelId ->
         val info = catalog?.find(modelId)
         if (info != null) {

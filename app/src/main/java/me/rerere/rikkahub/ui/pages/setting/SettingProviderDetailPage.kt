@@ -680,6 +680,14 @@ private fun ModelSettingsForm(
                                     onModelChange(model.copy(contextLength = it))
                                 }
                             )
+
+                            ModelCustomPricingEditor(
+                                model = model,
+                                parentProvider = parentProvider,
+                                onUpdatePricing = { pricing ->
+                                    onModelChange(model.copy(customPricing = pricing))
+                                },
+                            )
                         }
                     }
                 }
@@ -1653,3 +1661,112 @@ private fun ProviderOverrideSettings(
         }
     }
 }
+
+@Composable
+private fun ModelCustomPricingEditor(
+    model: Model,
+    parentProvider: ProviderSetting,
+    onUpdatePricing: (me.rerere.ai.registry.ModelPricing?) -> Unit,
+) {
+    val autoPricing = remember(model.modelId, parentProvider) {
+        val hint = me.rerere.ai.core.ModelCostCalculator.providerHint(parentProvider)
+        ModelRegistry.findPricing(model.modelId, hint)
+    }
+    var inputText by remember(model.id, model.customPricing?.input) {
+        mutableStateOf(model.customPricing?.input?.toString().orEmpty())
+    }
+    var outputText by remember(model.id, model.customPricing?.output) {
+        mutableStateOf(model.customPricing?.output?.toString().orEmpty())
+    }
+    var cacheReadText by remember(model.id, model.customPricing?.cacheRead) {
+        mutableStateOf(model.customPricing?.cacheRead?.toString().orEmpty())
+    }
+
+    fun applyPricing(inp: String, out: String, cache: String) {
+        val inVal = inp.trim().toDoubleOrNull()?.takeIf { it >= 0.0 && it.isFinite() }
+        val outVal = out.trim().toDoubleOrNull()?.takeIf { it >= 0.0 && it.isFinite() }
+        val cacheVal = cache.trim().toDoubleOrNull()?.takeIf { it >= 0.0 && it.isFinite() }
+        if (inVal != null && outVal != null) {
+            onUpdatePricing(
+                me.rerere.ai.registry.ModelPricing(
+                    input = inVal,
+                    output = outVal,
+                    cacheRead = cacheVal,
+                )
+            )
+        } else if (inp.isBlank() && out.isBlank() && cache.isBlank()) {
+            onUpdatePricing(null)
+        }
+    }
+
+    CardGroup(title = { Text("Token Pricing (USD / 1M, optional)") }) {
+        formItem(
+            headlineContent = { Text("Input / Output / Cache Read") },
+            supportingContent = {
+                val hintText = if (autoPricing != null) {
+                    "Auto from models.dev: In $${autoPricing.input} · Out $${autoPricing.output}" +
+                        (autoPricing.cacheRead?.let { " · Cache $${it}" } ?: "")
+                } else {
+                    "No models.dev price found — leave blank for unpriced or enter custom rates."
+                }
+                Text(hintText)
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = {
+                            inputText = it
+                            applyPricing(it, outputText, cacheReadText)
+                        },
+                        label = { Text("Input $") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = outputText,
+                        onValueChange = {
+                            outputText = it
+                            applyPricing(inputText, it, cacheReadText)
+                        },
+                        label = { Text("Output $") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = cacheReadText,
+                        onValueChange = {
+                            cacheReadText = it
+                            applyPricing(inputText, outputText, it)
+                        },
+                        label = { Text("Cache Read $ (optional)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (model.customPricing != null) {
+                        TextButton(
+                            onClick = {
+                                inputText = ""
+                                outputText = ""
+                                cacheReadText = ""
+                                onUpdatePricing(null)
+                            }
+                        ) {
+                            Text("Reset")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

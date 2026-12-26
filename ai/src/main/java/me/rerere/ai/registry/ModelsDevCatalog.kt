@@ -11,23 +11,33 @@ import me.rerere.ai.provider.ModelAbility
 import java.io.InputStream
 import java.io.OutputStream
 
+/** Token pricing in USD per 1,000,000 tokens. */
+@Serializable
+data class ModelPricing(
+    val input: Double,
+    val output: Double,
+    @SerialName("cache_read")
+    val cacheRead: Double? = null,
+    @SerialName("cache_write")
+    val cacheWrite: Double? = null,
+)
+
 class ModelInfo(
     val inputModalities: Set<Modality>,
     val outputModalities: Set<Modality>,
     val abilities: Set<ModelAbility>,
     val contextLength: Int?,
+    val pricing: ModelPricing? = null,
 )
 
 /**
- * models.dev (https://models.dev/api.json) 的模型数据。
- *
- * 同一个模型会出现在多个提供商下，id 写法也各不相同（如 `claude-sonnet-4-5`、`anthropic/claude-sonnet-4.5`），
- * 这里把每条记录按完整 id、去掉前缀后的名称、canonical id 建索引，同一个 key 下的多条记录按多数投票合并。
+ * Model capability, context window, and real pricing catalog sourced from models.dev (https://models.dev/api.json).
  */
 class ModelsDevCatalog private constructor(
-    private val providers: Map<String, ModelsDevProvider>
+    private val providers: Map<String, ModelsDevProvider>,
 ) {
     private val index: Map<String, ModelInfo> = buildIndex(providers)
+    private val providerIndex: Map<String, Map<String, ModelPricing>> = buildProviderPricingIndex(providers)
 
     val size: Int get() = index.size
 
@@ -35,14 +45,30 @@ class ModelsDevCatalog private constructor(
         val id = modelId.trim().lowercase()
         if (id.isEmpty()) return null
         val name = id.substringAfterLast('/')
-        // OpenRouter 等用 `:free`、`:thinking` 之类的后缀区分同一模型的不同渠道
         return index[id]
             ?: index[id.substringBefore(':')]
             ?: index[name]
             ?: index[name.substringBefore(':')]
     }
 
-    /** 写出只含匹配所需字段的 JSON，格式仍是 models.dev api.json 的子集，可再用 [decode] 读回 */
+    fun findPricing(modelId: String, providerHint: String? = null): ModelPricing? {
+        val id = modelId.trim().lowercase()
+        if (id.isEmpty()) return null
+        val name = id.substringAfterLast('/')
+        val hint = providerHint?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (hint != null) {
+            val map = providerIndex[hint]
+            if (map != null) {
+                val exact = map[id]
+                    ?: map[id.substringBefore(':')]
+                    ?: map[name]
+                    ?: map[name.substringBefore(':')]
+                if (exact != null) return exact
+            }
+        }
+        return find(modelId)?.pricing
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     fun encodeTo(output: OutputStream) {
         json.encodeToStream(providers, output)
@@ -65,7 +91,7 @@ private val json = Json {
 
 @Serializable
 private data class ModelsDevProvider(
-    val models: Map<String, ModelsDevModel> = emptyMap()
+    val models: Map<String, ModelsDevModel> = emptyMap(),
 ) {
     fun slim() = copy(models = models.mapValues { (_, model) -> model.slim() })
 }
@@ -77,6 +103,7 @@ private data class ModelsDevModel(
     val toolCall: Boolean = false,
     val reasoning: Boolean = false,
     val limit: ModelsDevLimit? = null,
+    val cost: ModelPricing? = null,
     @SerialName("canonical_model_id")
     val canonicalModelId: String? = null,
 ) {
@@ -86,6 +113,18 @@ private data class ModelsDevModel(
             output = modalities.output.filter { it in USED_MODALITIES },
         ),
         limit = limit?.takeIf { it.context != null },
+        cost = cost?.sanitized(),
+    )
+}
+
+private fun ModelPricing.sanitized(): ModelPricing? {
+    if (!input.isFinite() || input < 0.0) return null
+    if (!output.isFinite() || output < 0.0) return null
+    return ModelPricing(
+        input = input,
+        output = output,
+        cacheRead = cacheRead?.takeIf { it.isFinite() && it >= 0.0 },
+        cacheWrite = cacheWrite?.takeIf { it.isFinite() && it >= 0.0 },
     )
 }
 
@@ -102,6 +141,13 @@ private data class ModelsDevLimit(
 
 private val USED_MODALITIES = setOf("text", "image")
 
+private fun median(values: List<Double>): Double? {
+    if (values.isEmpty()) return null
+    val sorted = values.sorted()
+    val mid = sorted.size / 2
+    return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2.0
+}
+
 private class Votes {
     var total = 0
     var imageInput = 0
@@ -109,6 +155,10 @@ private class Votes {
     var tool = 0
     var reasoning = 0
     val contexts = HashMap<Int, Int>()
+    val inputPrices = mutableListOf<Double>()
+    val outputPrices = mutableListOf<Double>()
+    val cacheReadPrices = mutableListOf<Double>()
+    val cacheWritePrices = mutableListOf<Double>()
 
     fun add(model: ModelsDevModel) {
         total += 1
@@ -117,20 +167,63 @@ private class Votes {
         if (model.toolCall) tool += 1
         if (model.reasoning) reasoning += 1
         model.limit?.context?.takeIf { it > 0 }?.let { contexts.merge(it, 1, Int::plus) }
+        model.cost?.sanitized()?.let { pricing ->
+            inputPrices += pricing.input
+            outputPrices += pricing.output
+            pricing.cacheRead?.let { cacheReadPrices += it }
+            pricing.cacheWrite?.let { cacheWritePrices += it }
+        }
     }
 
-    // 各家数据出错多是漏标能力，所以票数持平时算支持
     private fun majority(count: Int) = count * 2 >= total
 
-    fun toModelInfo() = ModelInfo(
-        inputModalities = if (majority(imageInput)) setOf(Modality.TEXT, Modality.IMAGE) else setOf(Modality.TEXT),
-        outputModalities = if (majority(imageOutput)) setOf(Modality.TEXT, Modality.IMAGE) else setOf(Modality.TEXT),
-        abilities = buildSet {
-            if (majority(tool)) add(ModelAbility.TOOL)
-            if (majority(reasoning)) add(ModelAbility.REASONING)
-        },
-        contextLength = contexts.maxWithOrNull(compareBy({ it.value }, { it.key }))?.key,
-    )
+    fun toModelInfo(): ModelInfo {
+        val input = median(inputPrices)
+        val output = median(outputPrices)
+        val pricing = if (input != null && output != null) {
+            ModelPricing(
+                input = input,
+                output = output,
+                cacheRead = median(cacheReadPrices),
+                cacheWrite = median(cacheWritePrices),
+            )
+        } else {
+            null
+        }
+        return ModelInfo(
+            inputModalities = if (majority(imageInput)) setOf(Modality.TEXT, Modality.IMAGE) else setOf(Modality.TEXT),
+            outputModalities = if (majority(imageOutput)) setOf(Modality.TEXT, Modality.IMAGE) else setOf(Modality.TEXT),
+            abilities = buildSet {
+                if (majority(tool)) add(ModelAbility.TOOL)
+                if (majority(reasoning)) add(ModelAbility.REASONING)
+            },
+            contextLength = contexts.maxWithOrNull(compareBy({ it.value }, { it.key }))?.key,
+            pricing = pricing,
+        )
+    }
+}
+
+private fun buildProviderPricingIndex(
+    providers: Map<String, ModelsDevProvider>,
+): Map<String, Map<String, ModelPricing>> {
+    val result = HashMap<String, Map<String, ModelPricing>>()
+    for ((providerKey, provider) in providers) {
+        val map = HashMap<String, ModelPricing>()
+        for ((id, model) in provider.models) {
+            val pricing = model.cost?.sanitized() ?: continue
+            val lower = id.lowercase()
+            map[lower] = pricing
+            map.putIfAbsent(lower.substringAfterLast('/'), pricing)
+            model.canonicalModelId?.lowercase()?.let {
+                map.putIfAbsent(it, pricing)
+                map.putIfAbsent(it.substringAfterLast('/'), pricing)
+            }
+        }
+        if (map.isNotEmpty()) {
+            result[providerKey.lowercase()] = map
+        }
+    }
+    return result
 }
 
 private fun buildIndex(providers: Map<String, ModelsDevProvider>): Map<String, ModelInfo> {

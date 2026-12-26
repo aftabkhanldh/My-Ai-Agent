@@ -77,6 +77,7 @@ import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
@@ -711,8 +712,44 @@ private fun TopBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (chatModel != null && provider != null) {
+                        val chatTotals = remember(conversation.messageNodes, settings.providers) {
+                            var tokens = 0L
+                            var cost = 0.0
+                            var pricedCount = 0
+                            var totalUsageMsgs = 0
+                            conversation.messageNodes.forEach { node ->
+                                val msg = node.messages.getOrNull(node.selectIndex) ?: return@forEach
+                                val usage = msg.usage ?: return@forEach
+                                tokens += (usage.promptTokens + usage.completionTokens).toLong()
+                                totalUsageMsgs += 1
+                                val msgModel = settings.findModelById(msg.modelId)
+                                val hint = msgModel?.findProvider(settings.providers)
+                                    ?.let { me.rerere.ai.core.ModelCostCalculator.providerHint(it) }
+                                val est = msgModel?.let {
+                                    me.rerere.ai.core.ModelCostCalculator.estimate(usage, it, hint)
+                                }
+                                if (est != null) {
+                                    cost += est.usd
+                                    pricedCount += 1
+                                }
+                            }
+                            Triple(tokens, cost, pricedCount to totalUsageMsgs)
+                        }
+                        val baseSubtitle =
+                            "${assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }} / ${chatModel.displayName} (${provider.name})"
+                        val fullSubtitle = if (chatTotals.first > 0L) {
+                            val tokText = formatCompactTokens(chatTotals.first)
+                            val costText = if (chatTotals.third.first > 0) {
+                                " · ${me.rerere.ai.core.ModelCostCalculator.formatUsd(chatTotals.second)}"
+                            } else {
+                                ""
+                            }
+                            "$baseSubtitle · $tokText tok$costText"
+                        } else {
+                            baseSubtitle
+                        }
                         Text(
-                            text = "${assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }} / ${chatModel.displayName} (${provider.name})",
+                            text = fullSubtitle,
                             overflow = TextOverflow.Ellipsis,
                             maxLines = 1,
                             color = LocalContentColor.current.copy(0.65f),
@@ -859,4 +896,10 @@ private fun ChatPageMenu(
             }
         }
     }
+}
+
+private fun formatCompactTokens(tokens: Long): String = when {
+    tokens >= 1_000_000L -> "%.2fM".format(tokens / 1_000_000.0)
+    tokens >= 1_000L -> "%.1fK".format(tokens / 1_000.0)
+    else -> tokens.toString()
 }
