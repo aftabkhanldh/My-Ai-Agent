@@ -169,6 +169,12 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// Both distribution flavors share app/schemas; prevent concurrent Room schema writes (EOF race).
+tasks.matching { it.name.startsWith("kspPlay") && it.name.endsWith("Kotlin") }.configureEach {
+    val githubCounterpart = name.replaceFirst("kspPlay", "kspGithub")
+    mustRunAfter(tasks.matching { it.name == githubCounterpart })
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
