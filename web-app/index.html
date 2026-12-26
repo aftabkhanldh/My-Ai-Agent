@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>AI Coder — Personal AI Coding Studio</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">⌘</span>
+          <span class="brand-name">AI Coder</span>
+        </div>
+        <button class="icon-btn mobile-only" id="closeSidebarBtn" aria-label="Close sidebar">✕</button>
+      </div>
+
+      <button class="primary-btn full-width" id="newChatBtn">+ New Chat</button>
+
+      <div class="sidebar-section-label">Conversations</div>
+      <div class="chat-list" id="chatList"></div>
+
+      <div class="sidebar-footer">
+        <button class="tonal-btn full-width" id="openGitHubBtn">
+          <span id="sidebarGhLabel">Connect GitHub</span>
+        </button>
+        <div class="footer-row">
+          <button class="ghost-btn flex-1" id="openUsageBtn">Usage &amp; Cost</button>
+          <button class="ghost-btn flex-1" id="openSettingsBtn">Settings</button>
+        </div>
+      </div>
+    </aside>
+    <div class="sidebar-scrim" id="sidebarScrim"></div>
+
+    <!-- Main workspace -->
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" id="menuBtn" aria-label="Toggle sidebar">☰</button>
+          <div class="title-stack">
+            <h1 class="chat-title" id="chatTitle">New Chat</h1>
+            <div class="chat-subtitle" id="chatSubtitle">Configure a provider in Settings to start</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button class="pill-btn hidden" id="diffBadgeBtn" title="Staged diff preview">
+            Diff <span class="badge" id="diffCount">0</span>
+          </button>
+          <button class="pill-btn hidden" id="actionsBtn" title="GitHub Actions runs">Actions</button>
+          <button class="pill-btn" id="modelPillBtn" title="Switch model / effort / temperature">Model</button>
+          <button class="icon-btn" id="themeToggleBtn" title="Toggle Dark / Light">◐</button>
+        </div>
+      </header>
+
+      <!-- Active repo strip -->
+      <div class="repo-strip hidden" id="repoStrip">
+        <span class="repo-chip" id="repoChipText">owner/repo · branch</span>
+        <span class="protection-chip hidden" id="protectionChip">Protected branch (commit blocked)</span>
+        <label class="agent-toggle">
+          <input type="checkbox" id="agentModeToggle">
+          <span>Agent Mode</span>
+        </label>
+        <button class="link-btn" id="changeRepoBtn">Change</button>
+      </div>
+
+      <!-- Message stream -->
+      <section class="messages" id="messages">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-badge">AI Coder Web</div>
+          <h2>Build, inspect diffs, and fix CI from anywhere.</h2>
+          <p>Bring your own OpenAI-compatible, Anthropic, or Gemini API key and GitHub PAT. Everything runs directly in your browser — no backend server, no fake data.</p>
+          <div class="quick-grid">
+            <button class="quick-card" id="quickSetupBtn">
+              <strong>1. Configure Provider</strong>
+              <span>Add API key, base URL, headers &amp; model</span>
+            </button>
+            <button class="quick-card" id="quickGitHubBtn">
+              <strong>2. Connect GitHub</strong>
+              <span>Attach repo, feature branch &amp; Actions</span>
+            </button>
+            <button class="quick-card" id="quickLimitsBtn">
+              <strong>Browser Limitations</strong>
+              <span>See what runs on Web vs Android APK</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Composer -->
+      <footer class="composer-wrap">
+        <div class="attachments-bar hidden" id="attachmentsBar"></div>
+        <div class="composer">
+          <label class="icon-btn attach-label" title="Attach file or image">
+            ＋
+            <input type="file" id="fileInput" multiple hidden>
+          </label>
+          <textarea
+            id="promptInput"
+            rows="1"
+            placeholder="Message your AI coding agent… (Shift+Enter for newline)"
+          ></textarea>
+          <button class="icon-btn stop-btn hidden" id="stopBtn" title="Stop generation">■</button>
+          <button class="send-btn" id="sendBtn" title="Send">↑</button>
+        </div>
+        <div class="composer-meta">
+          <span id="composerHint">No direct push to main · Diff approval required before commit</span>
+          <span id="chatCostBadge">0 tok</span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <dialog class="modal" id="settingsModal">
+    <div class="modal-header">
+      <h2>Settings</h2>
+      <button class="icon-btn" data-close="settingsModal">✕</button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="providersTab">Providers</button>
+      <button class="tab" data-tab="modelTab">Model &amp; Prompt</button>
+      <button class="tab" data-tab="connectorsTab">REST API</button>
+      <button class="tab" data-tab="limitsTab">Limitations &amp; Data</button>
+    </div>
+    <div class="modal-body">
+      <div class="tab-panel active" id="providersTab">
+        <div class="warn-box">
+          <strong>Security Notice:</strong> Static browsers do not have hardware Android Keystore. API keys and PATs stay locally in this browser's storage only (never sent to any third party except the API you call). Use scoped keys on trusted devices.
+        </div>
+        <div class="section-row">
+          <h3>Configured Providers</h3>
+          <button class="tonal-btn" id="addProviderBtn">+ Add Provider</button>
+        </div>
+        <div id="providerList" class="card-stack"></div>
+      </div>
+
+      <div class="tab-panel" id="modelTab">
+        <div class="form-group">
+          <label for="activeProviderSelect">Active Provider</label>
+          <select id="activeProviderSelect"></select>
+        </div>
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="activeModelInput">Model ID</label>
+            <input id="activeModelInput" type="text" placeholder="e.g. gpt-4.1, claude-sonnet-4-5, gemini-2.5-pro">
+          </div>
+          <div class="form-group">
+            <label for="reasoningEffortSelect">Effort</label>
+            <select id="reasoningEffortSelect">
+              <option value="auto">Auto</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="temperatureInput">Temperature (<span id="tempVal">0.2</span>)</label>
+            <input id="temperatureInput" type="range" min="0" max="2" step="0.05" value="0.2">
+          </div>
+          <div class="form-group flex-1">
+            <label for="maxTokensInput">Max Output Tokens</label>
+            <input id="maxTokensInput" type="number" min="256" max="65536" step="256" value="4096">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="customInCost">Custom Input $/1M tok (optional)</label>
+            <input id="customInCost" type="number" min="0" step="0.01" placeholder="Auto from models.dev">
+          </div>
+          <div class="form-group flex-1">
+            <label for="customOutCost">Custom Output $/1M tok (optional)</label>
+            <input id="customOutCost" type="number" min="0" step="0.01" placeholder="Auto from models.dev">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="systemPromptInput">System Prompt</label>
+          <textarea id="systemPromptInput" rows="4" placeholder="You are a careful, senior coding assistant..."></textarea>
+        </div>
+        <button class="primary-btn full-width" id="saveModelPrefsBtn">Save Model Settings</button>
+      </div>
+
+      <div class="tab-panel" id="connectorsTab">
+        <p class="muted">Test any CORS-enabled third-party REST API endpoint directly from the browser (Bearer, Header key, or Basic auth).</p>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="restMethod">Method</label>
+            <select id="restMethod">
+              <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option>
+            </select>
+          </div>
+          <div class="form-group flex-1">
+            <label for="restUrl">Endpoint URL</label>
+            <input id="restUrl" type="url" placeholder="https://api.example.com/v1/status">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="restHeaders">Headers JSON (optional)</label>
+          <textarea id="restHeaders" rows="2" placeholder='{"Authorization":"Bearer ..."}'></textarea>
+        </div>
+        <div class="form-group">
+          <label for="restBody">Body JSON (for POST/PUT/PATCH)</label>
+          <textarea id="restBody" rows="3" placeholder="{}"></textarea>
+        </div>
+        <button class="tonal-btn full-width" id="restTestBtn">Send Test Request</button>
+        <pre class="code-box hidden" id="restResponseBox"></pre>
+      </div>
+
+      <div class="tab-panel" id="limitsTab">
+        <div class="info-list">
+          <div class="info-item"><strong>No hardware Keystore:</strong> Browser storage is less isolated than Android Keystore.</div>
+          <div class="info-item"><strong>AWS Bedrock unsupported here:</strong> Direct SigV4 requests are blocked by browser CORS without a proxy. Use the native Android app for Bedrock.</div>
+          <div class="info-item"><strong>CORS restrictions:</strong> Some third-party APIs, MCP servers, and GitHub Actions `.zip` log downloads cannot be read directly from static JS.</div>
+          <div class="info-item"><strong>No PRoot / SSH / Phone tools:</strong> Local terminal &amp; device tools require the Android app.</div>
+          <div class="info-item"><strong>No background streaming:</strong> Closing this tab stops active generations.</div>
+          <div class="info-item"><strong>Device-local history:</strong> Chats are stored in IndexedDB here (separate from Android Room DB).</div>
+        </div>
+        <div class="section-row" style="margin-top: 14px;">
+          <button class="tonal-btn flex-1" id="exportDataBtn">Export Chats JSON (No Keys)</button>
+          <button class="danger-btn flex-1" id="refreshPricingBtn">Refresh models.dev Prices</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- GitHub Modal -->
+  <dialog class="modal" id="githubModal">
+    <div class="modal-header">
+      <h2>GitHub Connection</h2>
+      <button class="icon-btn" data-close="githubModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="ghTokenInput">Personal Access Token (Fine-grained or classic)</label>
+        <input id="ghTokenInput" type="password" placeholder="github_pat_... or ghp_...">
+      </div>
+      <div class="form-row">
+        <button class="primary-btn flex-1" id="ghVerifyBtn">Verify &amp; Save</button>
+        <button class="danger-btn" id="ghDisconnectBtn">Disconnect</button>
+      </div>
+      <div id="ghAccountBox" class="status-box hidden"></div>
+
+      <div id="ghRepoSection" class="hidden" style="margin-top: 14px;">
+        <div class="form-group">
+          <label for="ghRepoSelect">Repository</label>
+          <select id="ghRepoSelect"></select>
+        </div>
+        <div class="form-group">
+          <label for="ghBranchSelect">Active Branch</label>
+          <select id="ghBranchSelect"></select>
+        </div>
+        <div class="form-row">
+          <input id="ghNewBranchInput" class="flex-1" type="text" placeholder="ai-coder/fix-something">
+          <button class="tonal-btn" id="ghCreateBranchBtn">Create Branch</button>
+        </div>
+        <button class="primary-btn full-width" id="ghAttachBtn" style="margin-top: 10px;">Attach Repo &amp; Branch</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Diff & Commit Modal -->
+  <dialog class="modal wide" id="diffModal">
+    <div class="modal-header">
+      <h2>Diff Preview &amp; Approval</h2>
+      <button class="icon-btn" data-close="diffModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="diffGuardBanner" class="warn-box hidden"></div>
+      <div id="diffSecretBanner" class="error-box hidden"></div>
+      <div id="diffList" class="card-stack"></div>
+      <div class="form-group" style="margin-top: 12px;">
+        <label for="commitMsgInput">Commit Message</label>
+        <input id="commitMsgInput" type="text" placeholder="Describe your change...">
+      </div>
+      <div class="form-row">
+        <button class="ghost-btn" id="discardAllDiffsBtn">Discard All</button>
+        <button class="primary-btn flex-1" id="approveCommitBtn">Approve &amp; Commit</button>
+      </div>
+      <div id="commitResultBox" class="status-box hidden" style="margin-top: 10px;"></div>
+    </div>
+  </dialog>
+
+  <!-- Actions Modal -->
+  <dialog class="modal" id="actionsModal">
+    <div class="modal-header">
+      <h2>GitHub Actions Runs</h2>
+      <button class="icon-btn" data-close="actionsModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="section-row">
+        <span class="muted" id="actionsRepoLabel"></span>
+        <button class="tonal-btn" id="refreshRunsBtn">Refresh</button>
+      </div>
+      <div id="runsList" class="card-stack" style="margin-top: 10px;"></div>
+    </div>
+  </dialog>
+
+  <!-- Usage Modal -->
+  <dialog class="modal" id="usageModal">
+    <div class="modal-header">
+      <h2>Token Usage &amp; Estimated Cost</h2>
+      <button class="icon-btn" data-close="usageModal">✕</button>
+    </div>
+    <div class="modal-body" id="usageBody"></div>
+  </dialog>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
