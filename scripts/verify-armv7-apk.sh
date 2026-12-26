@@ -99,16 +99,31 @@ for sibling in arm64_apks + x86_64_apks + universal_apks:
         for lib_name in sib_map.get(abi, {}):
             reference_libs.setdefault(lib_name, set()).add(f"{abi} ({os.path.basename(sibling)})")
 
+# Intentionally 64-bit-only PRoot binaries (local Linux workspaces are hidden on 32-bit via DeviceAbi).
+ALLOWED_64BIT_ONLY = {
+    "libproot_exec.so",
+    "libproot_loader.so",
+}
+
 missing_parity = []
+skipped_64bit_only = []
 for lib_name, sources in sorted(reference_libs.items()):
     if lib_name not in armv7_libs:
-        missing_parity.append(f"{lib_name} [present in: {', '.join(sorted(sources))}]")
+        if lib_name in ALLOWED_64BIT_ONLY:
+            skipped_64bit_only.append(lib_name)
+        else:
+            missing_parity.append(f"{lib_name} [present in: {', '.join(sorted(sources))}]")
+
+if skipped_64bit_only:
+    print(f"Note: Allowing documented 64-bit-only PRoot binaries absent on armeabi-v7a: {', '.join(skipped_64bit_only)}")
 
 if missing_parity:
     print("::error::ABI parity failed! Native libraries missing from lib/armeabi-v7a/:", file=sys.stderr)
     for item in missing_parity:
         print(f"  - {item}", file=sys.stderr)
     sys.exit(1)
+
+expected_parity = {name for name in reference_libs if name not in ALLOWED_64BIT_ONLY}
 
 # Also verify universal APK itself includes lib/armeabi-v7a/ with full parity.
 for uni_apk in universal_apks:
@@ -121,13 +136,13 @@ for uni_apk in universal_apks:
     if uni_missing:
         print(f"::error::{os.path.basename(uni_apk)} is missing from lib/armeabi-v7a/: {', '.join(uni_missing)}", file=sys.stderr)
         sys.exit(1)
-    uni_ref_missing = sorted(set(reference_libs.keys()) - set(uni_armv7.keys()))
+    uni_ref_missing = sorted(expected_parity - set(uni_armv7.keys()))
     if uni_ref_missing:
         print(f"::error::{os.path.basename(uni_apk)} has ABI parity gaps in lib/armeabi-v7a/: {', '.join(uni_ref_missing)}", file=sys.stderr)
         sys.exit(1)
 
 print(
     f"OK: Verified {len(armv7_libs)} ELF32 ARM libraries in lib/armeabi-v7a/ "
-    f"(full parity with {len(reference_libs)} native libs across arm64-v8a/x86_64/universal)."
+    f"(full parity with {len(expected_parity)} non-PRoot native libs across arm64-v8a/x86_64/universal)."
 )
 PY
