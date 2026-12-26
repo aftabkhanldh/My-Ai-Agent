@@ -93,9 +93,9 @@ class GitHubAgentToolsTest {
                 put("new_text", "\"world\"")
             }
         )
-        val diffMeta = editOut.first().metadataAs<DiffMetadata>()
-        assertNotNull(diffMeta)
-        assertTrue(diffMeta!!.diff.contains("+\"world\"") || diffMeta.diff.contains("world"))
+        val diffText = editOut.first().metadataAs<DiffMetadata>()?.diff
+        assertNotNull(diffText)
+        assertTrue(diffText!!.contains("+\"world\"") || diffText.contains("world"))
 
         val readOut = tools.getValue("github_read_file").execute(
             buildJsonObject { put("path", "app/Sample.kt") }
