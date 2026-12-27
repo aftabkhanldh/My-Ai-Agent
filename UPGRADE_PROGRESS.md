@@ -162,4 +162,17 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 - **Keep `RetryPolicy.NETWORK` contract unchanged** (tested by `RetryTest`) and introduce `RetryPolicy.NETWORK_WITH_RATE_LIMIT` for agent runs.
 - **Store `approvalMode` inside encrypted `GitHubConfig`** (default `AUTO`) to avoid adding a new DataStore key.
 - **Reuse `OverlayWindow` + `ChatFloatingWindows` for Phase 4 bubble** (zero Accessibility required) and `CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID` for outcome alerts.
-- **Bump `versionCode` to `3` (P2), `4` (P3), `5` (P4), `6` (P5), `7` (P6).**
+- **Bump `versionCode` to `3` (P2), `4` (P3), `5` (P4), `6` (P5), `7` (P6), `8` (P7).**
+
+### Phase 6 — Final CI
+- `push` run `52140514128`: **SUCCESS** (web 34s, Android 8m21s), artifact `17989150951` (`debug-apk-armeabi-v7a`, `59725680` bytes zipped).
+- `pull_request` run `52140540930`: **SUCCESS** (web 42s, Android 6m13s), artifact `17988897502`.
+
+### Phase 7 — Branding, defaults, Developer section (`upgrade/p7-branding-developer`, `versionCode = 8`)
+- Generated `ruak_logo.webp`, `aftab_profile.webp`, adaptive + legacy `ic_launcher*.png`, and single-color pure-white silhouette `ic_stat_rikkahub.png` across all densities.
+- Replaced `assistant_page_default_assistant` / `safe_mode_default_assistant` with `RUAK AGENT` across all 9 locale `strings.xml` files.
+- Single default assistant `RUAK AGENT` (`DEFAULT_ASSISTANT_ID`, `ruak://drawable/ruak_logo`, coding-agent prompt with GitHub guidance, `useAssistantAvatar = true`). Safe non-destructive `migrateLegacyAssistants` upgrades only untouched blank primary `DEFAULT_ASSISTANT_ID` and removes untouched `LEGACY_BLANK_ASSISTANT_ID` while preserving user-edited assistants and list reference identity. Deferred `ConversationDAO.reassignAssistant(...)` reassigns any orphaned legacy chats.
+- Default user profile set to `Aftab Khan` + `ruak://drawable/aftab_profile` (only when blank / `Avatar.Dummy`).
+- Updated `SettingAboutPage` (RUAK logo, `RUAK AGENT`, GNU AGPL-3.0 forked from RikkaHub, Developer row) and added `SettingPage` → `Developer` → `DeveloperPage` (animated rotating gradient ring + soft glow around `aftab_profile`, Instagram `@aftab.khan.in`, GitHub `@aftabkhanldh`, The Aftab Archive + hiring note, Portfolio site).
+- Updated `SettingsStoreTest.kt` for single default assistant (added custom second assistant to preserve coverage) and added `Phase7BrandingMigrationTest.kt`.
+

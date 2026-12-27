@@ -60,7 +60,7 @@
   <string name="assistant_page_current_assistant">現在のアシスタント</string>
   <string name="assistant_page_custom_bodies">カスタムボディ</string>
   <string name="assistant_page_custom_headers">カスタムヘッダー</string>
-  <string name="assistant_page_default_assistant">デフォルトアシスタント</string>
+  <string name="assistant_page_default_assistant">RUAK AGENT</string>
   <string name="assistant_page_delete">削除</string>
   <string name="assistant_page_delete_body">ボディを削除</string>
   <string name="assistant_page_delete_dialog_text">このアシスタントを削除してもよろしいですか？この操作は元に戻せません。</string>
@@ -532,7 +532,7 @@
   <string name="safe_mode_copy">コピー</string>
   <string name="safe_mode_crash_report">クラッシュレポート</string>
   <string name="safe_mode_current_assistant">現在のアシスタント: %s</string>
-  <string name="safe_mode_default_assistant">デフォルトアシスタント</string>
+  <string name="safe_mode_default_assistant">RUAK AGENT</string>
   <string name="safe_mode_description">前回の起動時にアプリがクラッシュしました。</string>
   <string name="safe_mode_switch_assistant">アシスタントを切り替える</string>
   <string name="safe_mode_title">セーフモード</string>

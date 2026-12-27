@@ -331,6 +331,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.SettingDeveloper) },
+                        leadingContent = { CardGroupIcon(HugeIcons.Rocket01, containerColor = containerColor, contentColor = contentColor) },
+                        supportingContent = { Text("Aftab Khan · Portfolio, Instagram & GitHub") },
+                        headlineContent = { Text("Developer") },
+                    )
+                    item(
                         onClick = { navController.navigate(Screen.QuickStart) },
                         leadingContent = { CardGroupIcon(HugeIcons.Rocket01, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.setting_page_quick_start_desc)) },

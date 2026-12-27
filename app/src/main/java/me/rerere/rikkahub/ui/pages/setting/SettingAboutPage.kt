@@ -53,9 +53,7 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.components.ui.drawAppLogo
 import me.rerere.rikkahub.ui.components.ui.logoMorphShape
-import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.SoundEffectPlayer
@@ -87,7 +85,6 @@ fun SettingAboutPage() {
             "💡", "🔥", "💥", "🚀", "⭐", "🌙"
         )
     }
-    val logoLayers = rememberAppLogoLayers()
     // 表情从 logo 中心喷出，坐标要换算到 EmojiBurstHost 里
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var logoCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -163,11 +160,17 @@ fun SettingAboutPage() {
                                     soundEffectPlayer.play(soundOptions.random())
                                     shapeIndex++
                                 }
-                                .drawAppLogo(logoLayers)
-                        )
+                        ) {
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.ruak_logo),
+                                contentDescription = "RUAK AGENT",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
 
                         Text(
-                            text = stringResource(R.string.app_name),
+                            text = "RUAK AGENT",
                             style = MaterialTheme.typography.headlineLargeEmphasized.copy(
                                 fontWeight = FontWeight.Black,
                             ),
@@ -179,6 +182,12 @@ fun SettingAboutPage() {
                     val containerColor = MaterialTheme.colorScheme.primaryContainer
                     val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     CardGroup {
+                        item(
+                            onClick = { navController.navigate(Screen.SettingDeveloper) },
+                            leadingContent = { CardGroupIcon(HugeIcons.Code, containerColor = containerColor, contentColor = contentColor) },
+                            supportingContent = { Text("Aftab Khan · @aftabkhanldh") },
+                            headlineContent = { Text("Developer") },
+                        )
                         item(
                             modifier = Modifier.combinedClickable(
                                 onClick = {},
@@ -219,7 +228,7 @@ fun SettingAboutPage() {
                         item(
                             onClick = { context.openUrl("https://github.com/aftabkhanldh/My-Ai-Agent/blob/master/LICENSE") },
                             leadingContent = { CardGroupIcon(HugeIcons.File02, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("License (forked from RikkaHub)") },
+                            supportingContent = { Text("GNU AGPL-3.0 (forked from RikkaHub)") },
                             headlineContent = { Text(stringResource(R.string.about_page_license)) },
                         )
                     }

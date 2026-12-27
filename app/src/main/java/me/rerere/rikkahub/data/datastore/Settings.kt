@@ -169,8 +169,8 @@ enum class ChainOfThoughtStyle {
 
 @Serializable
 data class DisplaySetting(
-    val userAvatar: Avatar = Avatar.Dummy,
-    val userNickname: String = "",
+    val userAvatar: Avatar = Avatar.Image(DEFAULT_USER_AVATAR_URI),
+    val userNickname: String = DEFAULT_USER_NICKNAME,
     val showUserAvatar: Boolean = true,
     val showAssistantBubble: Boolean = false,
     val splitAssistantBubbleByParagraph: Boolean = false,

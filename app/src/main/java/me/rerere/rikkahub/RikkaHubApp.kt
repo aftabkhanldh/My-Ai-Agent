@@ -26,7 +26,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
+import me.rerere.rikkahub.data.datastore.DEFAULT_ASSISTANT_ID
+import me.rerere.rikkahub.data.datastore.LEGACY_BLANK_ASSISTANT_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.dao.ConversationDAO
 import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
@@ -145,12 +148,34 @@ class RikkaHubApp : Application() {
             checkWorkspaceIntegrity()
             syncManagedFiles()
             pruneChatDrafts()
+            migrateLegacyAssistantConversations()
             extractBuiltinSkills()
             updateModelsDev()
             startWebServerIfEnabled()
             resumeMediaCreations()
             resumeMemoryConsolidation()
             incrementLaunchCount()
+        }
+    }
+
+    private fun migrateLegacyAssistantConversations() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                val settings = get<SettingsStore>().awaitLoaded()
+                if (settings.assistants.none { it.id == LEGACY_BLANK_ASSISTANT_ID }) {
+                    val targetId = if (settings.assistants.any { it.id == DEFAULT_ASSISTANT_ID }) {
+                        DEFAULT_ASSISTANT_ID
+                    } else {
+                        settings.assistants.firstOrNull()?.id ?: DEFAULT_ASSISTANT_ID
+                    }
+                    get<ConversationDAO>().reassignAssistant(
+                        fromAssistantId = LEGACY_BLANK_ASSISTANT_ID.toString(),
+                        toAssistantId = targetId.toString(),
+                    )
+                }
+            }.onFailure {
+                Log.w(TAG, "migrateLegacyAssistantConversations failed", it)
+            }
         }
     }
 
