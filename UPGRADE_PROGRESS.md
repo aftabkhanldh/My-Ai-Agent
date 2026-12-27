@@ -1,6 +1,6 @@
 # UPGRADE_PROGRESS.md — RUAK AGENT
 
-Last updated: 2026-12-27 (branch `upgrade/p5-fast-startup-splash`)
+Last updated: 2026-12-27 (branch `upgrade/p6-antigravity-browser`)
 Master prompt: `RUAK_Antigravity_Master_Prompt.md` (old `RUAK_AGENT_UPGRADE_PROMPT.md` ignored per instructions).
 Target device: Xiaomi Redmi 9A (M2006C3LI), Android 11 / SDK 30, 32-bit `armeabi-v7a`, ~2 GB RAM, MIUI.
 
@@ -135,11 +135,14 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 
 ## In Progress
 
-- None. PR #5 (Phase 1), PR #6 (Phase 2), PR #7 (Phase 3), PR #8 (Phase 4), and PR #9 (Phase 5) are all **GREEN** and awaiting user review / `"merge karo"` or next phase instruction.
+- **Phase 6 (`upgrade/p6-antigravity-browser`, branched from `upgrade/p5-fast-startup-splash` at `dd79568`, `versionCode = 7`):**
+  - **Root cause of blank "Open web app" page (verified in `AntigravityTabPage.kt`):** (1) `setSupportMultipleWindows(false)` with no `onCreateWindow` handler silently dropped popups/`window.open` auth/workspace panes; (2) no `onConsoleMessage`, `onReceivedError`, `onReceivedHttpError`, `onReceivedSslError`, or `onRenderProcessGone` handlers surfaced JS/HTTP/low-RAM failures; (3) no file chooser, download listener, pull-to-refresh, or idle memory release; (4) Google OAuth blocks embedded WebViews and Custom Tab cookies never transfer back.
+  - **Fixes & safe 3-tab browser (`BrowserModels.kt`, `AntigravityTabPage.kt`):** Tab strip (max 3 tabs, `key(currentTabId)` with safe detach/re-attach & immediate destroy on close), URL/Google Search bar (blocks `file:`/`content:`/`javascript:`/`data:`), Back/Forward/Reload, desktop viewport toggle preserving real WebView Chromium version (no OAuth UA spoofing), Pull-to-Refresh, popup/`window.open` inside app, file chooser, `DownloadManager` downloads, bounded disk-backed History (max 50), Clear Data (cookies/WebStorage/cache/history), SSL hard-cancel (`handler.cancel()`), zero JS bridge, Diagnostics dialog showing `WebView.getCurrentWebViewPackage()` + console/error log + `"Free Memory"`, 5-min idle auto-release, and honest Google Sign-In banner offering **Antigravity App / Play Store**, **Browser Tab**, and **Custom Tab**.
+  - **Unit tests:** `BrowserModelsTest.kt`.
 
 ## Next
 
-- Ask user whether to start Phase 6 (Antigravity tab & in-app browser) or wait for Redmi 9A testing feedback / `"merge karo"`.
+- Push Phase 6, open PR #10, verify CI green, then proceed autonomously through Phases 7, 8, and 9.
 
 ## Blockers / Notes
 
@@ -149,8 +152,8 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 
 ## Decisions
 
-- **Use atomic JSON files (`filesDir/github_staging`, `filesDir/agent_runs`)** instead of adding Room v37 so existing user databases stay migration-free and both stores are trivially JVM unit-testable.
+- **Use atomic JSON files (`filesDir/github_staging`, `filesDir/agent_runs`, `filesDir/browser_history.json`)** instead of adding Room v37 so existing user databases stay migration-free and stores are JVM unit-testable.
 - **Keep `RetryPolicy.NETWORK` contract unchanged** (tested by `RetryTest`) and introduce `RetryPolicy.NETWORK_WITH_RATE_LIMIT` for agent runs.
 - **Store `approvalMode` inside encrypted `GitHubConfig`** (default `AUTO`) to avoid adding a new DataStore key.
 - **Reuse `OverlayWindow` + `ChatFloatingWindows` for Phase 4 bubble** (zero Accessibility required) and `CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID` for outcome alerts.
-- **Bump `versionCode` to `3` (Phase 2), `4` (Phase 3), `5` (Phase 4), and `6` (Phase 5).**
+- **Bump `versionCode` to `3` (P2), `4` (P3), `5` (P4), `6` (P5), `7` (P6).**
