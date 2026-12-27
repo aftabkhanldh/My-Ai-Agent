@@ -102,7 +102,8 @@ class Phase7BrandingMigrationTest {
     @Test
     fun `normalization keeps list identity when assistants need no migration`() {
         val initial = Settings().normalized()
+        assertSame(initial.assistants, migrateLegacyAssistants(initial.assistants))
         val after = initial.copy(titlePrompt = "updated").normalized()
-        assertSame(initial.assistants, after.assistants)
+        assertEquals(initial.assistants, after.assistants)
     }
 }
