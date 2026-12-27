@@ -109,6 +109,7 @@ val appModule = module {
             gitHubClient = get(),
             gitHubStagingStore = get(),
             apiConnectorClient = get(),
+            agentRunStore = get(),
         )
     }
 
@@ -147,6 +148,8 @@ val appModule = module {
             folderRepository = get(),
             backgroundShellManager = get(),
             draftStore = get(),
+            agentRunStore = get(),
+            wipCheckpointer = get(),
         )
     }
 

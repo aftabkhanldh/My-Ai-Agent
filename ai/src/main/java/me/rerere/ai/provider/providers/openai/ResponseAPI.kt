@@ -627,10 +627,15 @@ class ResponseAPI(
                 }
 
                 "function_call" -> {
-                    val callId = output["call_id"]?.jsonPrimitive?.content ?: error("call_id not found")
-                    val name = output["name"]?.jsonPrimitive?.content ?: error("name not found")
-                    val arguments =
-                        output["arguments"]?.jsonPrimitive?.content ?: error("arguments not found")
+                    val usedIds = parts.filterIsInstance<UIMessagePart.Tool>().mapTo(mutableSetOf()) { it.toolCallId }
+                    val callId = me.rerere.ai.agent.ToolCallNormalizer.normalizeToolCallId(
+                        rawId = output["call_id"]?.jsonPrimitive?.contentOrNull ?: output["id"]?.jsonPrimitive?.contentOrNull,
+                        usedIds = usedIds,
+                        prefix = "resp_call",
+                        index = usedIds.size,
+                    )
+                    val name = output["name"]?.jsonPrimitive?.contentOrNull ?: error("name not found")
+                    val arguments = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(output["arguments"], json)
                     parts.add(
                         UIMessagePart.Tool(
                             toolCallId = callId,

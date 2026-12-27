@@ -58,6 +58,11 @@ data class Settings(
     // 回复结束后上下文占用达到聊天模型上下文窗口的 autoCompressThreshold 时自动压缩历史
     val enableAutoCompress: Boolean = true,
     val autoCompressThreshold: Float = 0.8f,
+    // Ordered fallback chat model IDs used when primary model hits quota/rate-limit/timeout/stream errors.
+    val fallbackModelIds: List<Uuid> = emptyList(),
+    // Optional user-defined per-conversation budget warnings (0 = disabled). Never guesses remaining provider quota.
+    val tokenBudgetPerConversation: Long = 0L,
+    val costBudgetUsdPerConversation: Double = 0.0,
     val ocrModelId: Uuid = Uuid.random(),
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,

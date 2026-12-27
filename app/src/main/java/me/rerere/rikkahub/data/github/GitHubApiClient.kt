@@ -362,6 +362,7 @@ class GitHubApiClient(
         repoDefaultBranch: String?,
         commitMessage: String,
         changes: List<GitHubStagedChange>,
+        checkConflicts: Boolean = true,
     ): GitHubCommitResult = withContext(Dispatchers.IO) {
         require(changes.isNotEmpty()) { "No staged changes to commit" }
         val message = commitMessage.trim()
@@ -407,6 +408,13 @@ class GitHubApiClient(
             ?.takeIf { it.isNotBlank() }
             ?: throw IOException("Failed to resolve base tree SHA")
 
+        if (checkConflicts) {
+            val conflicts = detectRemoteConflicts(config, repo, branch, changes)
+            if (conflicts.isNotEmpty()) {
+                throw GitHubConflictException(conflicts)
+            }
+        }
+
         val blobShas = mutableMapOf<String, String>()
         changes.filter { it.changeType != GitHubChangeType.DELETE }.forEach { change ->
             val blobPayload = buildJsonObject {
@@ -447,6 +455,52 @@ class GitHubApiClient(
             htmlUrl = htmlUrl,
             fileCount = changes.size,
         )
+    }
+
+    /**
+     * Checks whether any staged EDIT/DELETE file changed on the remote branch since it was read.
+     * Returns a list of conflicting files rather than silently overwriting remote edits.
+     */
+    suspend fun detectRemoteConflicts(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        branch: String,
+        changes: List<GitHubStagedChange>,
+    ): List<GitHubFileConflict> = withContext(Dispatchers.IO) {
+        val repoPath = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}"
+        val conflicts = mutableListOf<GitHubFileConflict>()
+        for (change in changes) {
+            if (change.changeType == GitHubChangeType.CREATE) continue
+            val baseSha = change.baseSha?.takeIf { it.isNotBlank() } ?: continue
+            val remoteCheck = runCatching {
+                val body = executeGet(config, "$repoPath/contents/${encPath(change.path)}?ref=${encQuery(branch)}")
+                json.parseToJsonElement(body).jsonObject.stringOrNull("sha")
+            }
+            val remoteSha = remoteCheck.getOrNull()
+            if (remoteCheck.isFailure) {
+                val msg = remoteCheck.exceptionOrNull()?.message.orEmpty()
+                if (msg.contains("404") || msg.contains("Not Found", ignoreCase = true)) {
+                    conflicts.add(
+                        GitHubFileConflict(
+                            path = change.path,
+                            baseSha = baseSha,
+                            remoteSha = null,
+                            message = "File was deleted on remote branch '$branch' after you staged edits.",
+                        )
+                    )
+                }
+            } else if (!remoteSha.isNullOrBlank() && remoteSha != baseSha) {
+                conflicts.add(
+                    GitHubFileConflict(
+                        path = change.path,
+                        baseSha = baseSha,
+                        remoteSha = remoteSha,
+                        message = "Remote changed (${baseSha.take(7)} -> ${remoteSha.take(7)}). Re-read file before committing.",
+                    )
+                )
+            }
+        }
+        conflicts
     }
 
     suspend fun createPullRequest(

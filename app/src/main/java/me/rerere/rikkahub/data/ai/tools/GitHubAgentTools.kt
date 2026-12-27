@@ -45,6 +45,7 @@ fun createGitHubAgentTools(
     defaultBranch: String?,
     autoCommitFeatureBranches: Boolean = false,
     onSwitchBranch: (suspend (String) -> Unit)? = null,
+    onAutoCheckpoint: (suspend (String) -> Unit)? = null,
 ): List<Tool> {
     if (!gitHubConfig.isConnected) return emptyList()
     val repoRef = GitHubRepoRef.parse(repoFullName) ?: return emptyList()
@@ -54,6 +55,14 @@ fun createGitHubAgentTools(
     val autoCommitAllowed: () -> Boolean = {
         autoCommitFeatureBranches &&
             GitHubBranchGuard.checkCommitAllowed(activeBranch, effectiveBase) is GitHubBranchGuard.CheckResult.Allowed
+    }
+    var editsSinceCheckpoint = 0
+    val maybeAutoCheckpoint: suspend () -> Unit = {
+        editsSinceCheckpoint++
+        if (editsSinceCheckpoint >= me.rerere.rikkahub.data.github.GitHubWipCheckpointer.AUTO_EDIT_INTERVAL) {
+            editsSinceCheckpoint = 0
+            runCatching { onAutoCheckpoint?.invoke("auto-${me.rerere.rikkahub.data.github.GitHubWipCheckpointer.AUTO_EDIT_INTERVAL}-edits") }
+        }
     }
 
     return listOf(
@@ -334,6 +343,7 @@ fun createGitHubAgentTools(
                     newContent = result.updated,
                     baseSha = baseSha,
                 )
+                maybeAutoCheckpoint()
                 val summary = buildJsonObject {
                     put("status", "staged")
                     put("path", change.path)
@@ -362,6 +372,7 @@ fun createGitHubAgentTools(
                 val path = params.reqString("path")
                 val content = params.optString("content") ?: error("content is required")
                 val change = stagingStore.stageCreate(cid, repoRef.fullName, activeBranch, path, content)
+                maybeAutoCheckpoint()
                 val summary = buildJsonObject {
                     put("status", "staged_create")
                     put("path", change.path)
@@ -392,6 +403,7 @@ fun createGitHubAgentTools(
                     file.content to file.sha
                 }
                 val change = stagingStore.stageDelete(cid, repoRef.fullName, activeBranch, path, original, sha)
+                maybeAutoCheckpoint()
                 val summary = buildJsonObject {
                     put("status", "staged_delete")
                     put("path", change.path)
@@ -457,14 +469,40 @@ fun createGitHubAgentTools(
                 val message = input.jsonObject.reqString("message")
                 val changes = stagingStore.getChanges(cid, repoRef.fullName, activeBranch)
                 require(changes.isNotEmpty()) { "No staged changes to commit. Stage edits first." }
-                val result = gitHubClient.commitChangesAtomic(
-                    config = gitHubConfig,
-                    repo = repoRef,
-                    branch = activeBranch,
-                    repoDefaultBranch = effectiveBase,
-                    commitMessage = message,
-                    changes = changes,
-                )
+                val result = try {
+                    gitHubClient.commitChangesAtomic(
+                        config = gitHubConfig,
+                        repo = repoRef,
+                        branch = activeBranch,
+                        repoDefaultBranch = effectiveBase,
+                        commitMessage = message,
+                        changes = changes,
+                        checkConflicts = true,
+                    )
+                } catch (conflict: me.rerere.rikkahub.data.github.GitHubConflictException) {
+                    stagingStore.markConflicts(cid, repoRef.fullName, activeBranch, conflict.conflicts)
+                    return@Tool textPart(
+                        buildJsonObject {
+                            put("status", "conflict")
+                            put("error", "Conflict detected: remote changed since staging. Did not overwrite.")
+                            put(
+                                "conflicts",
+                                buildJsonArray {
+                                    conflict.conflicts.forEach { c ->
+                                        add(
+                                            buildJsonObject {
+                                                put("path", c.path)
+                                                put("base_sha", c.baseSha ?: "")
+                                                put("remote_sha", c.remoteSha ?: "")
+                                                put("message", c.message)
+                                            }
+                                        )
+                                    }
+                                },
+                            )
+                        }.toString()
+                    )
+                }
                 stagingStore.clear(cid, repoRef.fullName, activeBranch)
                 textPart(
                     buildJsonObject {

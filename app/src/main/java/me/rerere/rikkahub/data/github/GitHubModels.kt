@@ -182,6 +182,7 @@ enum class GitHubChangeType {
     DELETE,
 }
 
+@Serializable
 data class GitHubStagedChange(
     val path: String,
     val changeType: GitHubChangeType,
@@ -191,6 +192,24 @@ data class GitHubStagedChange(
     val unifiedDiff: String,
     val additions: Int,
     val deletions: Int,
+    val stagedAtEpochMs: Long = 0L,
+    val conflictRemoteSha: String? = null,
+    val conflictMessage: String? = null,
+)
+
+@Serializable
+data class GitHubFileConflict(
+    val path: String,
+    val baseSha: String?,
+    val remoteSha: String?,
+    val message: String,
+)
+
+class GitHubConflictException(
+    val conflicts: List<GitHubFileConflict>,
+) : IllegalStateException(
+    "Remote conflict detected on ${conflicts.size} file(s): " +
+        conflicts.joinToString("; ") { "${it.path} (${it.message})" }
 )
 
 data class GitHubSecretFinding(

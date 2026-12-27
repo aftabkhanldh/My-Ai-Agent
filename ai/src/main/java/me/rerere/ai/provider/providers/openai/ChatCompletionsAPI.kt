@@ -758,19 +758,32 @@ class ChatCompletionsAPI(
                         )
                     )
                 }
-                toolCalls.forEach { toolCalls ->
-                    val type = toolCalls.jsonObject["type"]?.jsonPrimitive?.contentOrNull
-                    if (!type.isNullOrEmpty() && type != "function") error("tool call type not supported: $type")
-                    val toolCallId = toolCalls.jsonObject["id"]?.jsonPrimitive?.contentOrNull
-                    val toolName =
-                        toolCalls.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
-                    val arguments =
-                        toolCalls.jsonObject["function"]?.jsonObject?.get("arguments")?.jsonPrimitive?.contentOrNull
+                val usedToolIds = mutableSetOf<String>()
+                toolCalls.forEachIndexed { idx, rawCall ->
+                    val toolObj = rawCall.jsonObjectOrNull ?: return@forEachIndexed
+                    val type = toolObj["type"]?.jsonPrimitiveOrNull?.contentOrNull?.lowercase()
+                    if (!type.isNullOrEmpty() && type !in setOf("function", "function_call", "tool")) {
+                        // Preserve unknown entries cleanly instead of crashing the entire response.
+                        add(UIMessagePart.Text("[Unsupported tool_call type '$type' ignored: ${toolObj.toString().take(200)}]"))
+                        return@forEachIndexed
+                    }
+                    val fnObj = toolObj["function"]?.jsonObjectOrNull ?: toolObj
+                    val toolCallId = me.rerere.ai.agent.ToolCallNormalizer.normalizeToolCallId(
+                        rawId = toolObj["id"]?.jsonPrimitiveOrNull?.contentOrNull,
+                        usedIds = usedToolIds,
+                        prefix = "call",
+                        index = idx,
+                    )
+                    val toolName = fnObj["name"]?.jsonPrimitiveOrNull?.contentOrNull
+                        ?: toolObj["name"]?.jsonPrimitiveOrNull?.contentOrNull
+                        ?: ""
+                    val rawArgs = fnObj["arguments"] ?: fnObj["parameters"] ?: fnObj["args"] ?: toolObj["arguments"]
+                    val arguments = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(rawArgs, json)
                     add(
                         UIMessagePart.Tool(
-                            toolCallId = toolCallId ?: "",
-                            toolName = toolName ?: "",
-                            input = arguments ?: "",
+                            toolCallId = toolCallId,
+                            toolName = toolName,
+                            input = arguments,
                             output = emptyList()
                         )
                     )

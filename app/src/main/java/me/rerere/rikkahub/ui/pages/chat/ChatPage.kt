@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
@@ -501,6 +504,29 @@ private fun ChatPageContent(
                 val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
                 val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
                 var showBackgroundTasks by remember { mutableStateOf(false) }
+                val agentRunStore: me.rerere.rikkahub.data.agent.AgentRunStore = koinInject()
+                val chatService: me.rerere.rikkahub.service.ChatService = koinInject()
+                val usageRecordDao: me.rerere.rikkahub.data.db.dao.UsageRecordDAO = koinInject()
+                val savedRun by agentRunStore.observe(conversation.id.toString()).collectAsStateWithLifecycle()
+                var usageSnapshot by remember(conversation.id) {
+                    mutableStateOf(me.rerere.rikkahub.data.usage.ConversationUsageSnapshot())
+                }
+                var showSwitchModelDialog by remember { mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(
+                    conversation.id,
+                    loadingJob,
+                    setting.tokenBudgetPerConversation,
+                    setting.costBudgetUsdPerConversation,
+                ) {
+                    val totals = runCatching {
+                        usageRecordDao.getConversationTotals(conversation.id.toString())
+                    }.getOrNull() ?: me.rerere.rikkahub.data.db.dao.UsageTotals()
+                    usageSnapshot = me.rerere.rikkahub.data.usage.ConversationUsageSnapshot.fromTotals(
+                        totals = totals,
+                        tokenBudget = setting.tokenBudgetPerConversation,
+                        costBudgetUsd = setting.costBudgetUsdPerConversation,
+                    )
+                }
                 if (showBackgroundTasks) {
                     BackgroundTasksSheet(
                         tasks = backgroundTasks,
@@ -508,7 +534,96 @@ private fun ChatPageContent(
                         onDismiss = { showBackgroundTasks = false },
                     )
                 }
-                ChatInput(
+                if (showSwitchModelDialog) {
+                    val allModels = remember(setting.providers) {
+                        setting.providers.filter { it.enabled }.flatMap { p -> p.models.map { m -> p.name to m } }
+                    }
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showSwitchModelDialog = false },
+                        title = { Text("Switch Model & Fallback Order") },
+                        text = {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Tap a model to switch now, or toggle Fallback to try it automatically on quota/429/timeout.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                allModels.forEach { (providerName, model) ->
+                                    val fallbackIdx = setting.fallbackModelIds.indexOf(model.id)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                vm.setChatModel(model)
+                                                showSwitchModelDialog = false
+                                                toaster.show("Switched to ${model.displayName}", type = ToastType.Info)
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(model.displayName, style = MaterialTheme.typography.bodyMedium)
+                                            Text(providerName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    settingsStore.update { cur ->
+                                                        val next = cur.fallbackModelIds.toMutableList()
+                                                        if (model.id in next) next.remove(model.id) else next.add(model.id)
+                                                        cur.copy(fallbackModelIds = next)
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Text(if (fallbackIdx >= 0) "Fallback #${fallbackIdx + 1}" else "+ Fallback")
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { showSwitchModelDialog = false }) {
+                                Text("Done")
+                            }
+                        },
+                    )
+                }
+                Column {
+                    me.rerere.rikkahub.ui.components.agent.ConversationUsageBar(
+                        snapshot = usageSnapshot,
+                        onUpdateBudget = { tokenBudget, costBudgetUsd ->
+                            scope.launch {
+                                settingsStore.update { cur ->
+                                    cur.copy(
+                                        tokenBudgetPerConversation = tokenBudget,
+                                        costBudgetUsdPerConversation = costBudgetUsd,
+                                    )
+                                }
+                                toaster.show("Usage budget updated", type = ToastType.Success)
+                            }
+                        },
+                    )
+                    val recoverableRun = savedRun?.takeIf {
+                        loadingJob == null && it.status in setOf(
+                            me.rerere.rikkahub.data.agent.AgentRunStatus.PAUSED,
+                            me.rerere.rikkahub.data.agent.AgentRunStatus.STOPPED,
+                            me.rerere.rikkahub.data.agent.AgentRunStatus.FAILED,
+                        )
+                    }
+                    if (recoverableRun != null) {
+                        me.rerere.rikkahub.ui.components.agent.AgentRecoveryBanner(
+                            run = recoverableRun,
+                            onResume = { chatService.resumeAgentRun(conversation.id) },
+                            onSwitchModel = { showSwitchModelDialog = true },
+                            onDismiss = { agentRunStore.clear(conversation.id.toString()) },
+                        )
+                    }
+                    ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
                     onStopVoiceMode = vm.voiceSession::stop,
@@ -563,6 +678,7 @@ private fun ChatPageContent(
                         showFilesSheet = true
                     },
                 )
+                }
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->

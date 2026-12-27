@@ -54,20 +54,51 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
                         message["tool_calls"]?.jsonArrayOrNull?.forEachIndexed { fallbackIndex, element ->
                             val toolCall = element.jsonObjectOrNull ?: return@forEachIndexed
-                            val index = toolCall["index"]?.jsonPrimitive?.intOrNull ?: fallbackIndex
-                            val toolId = toolCall["id"]?.jsonPrimitive?.contentOrNull
-                                ?.also { toolIdsByIndex[index] = it }
-                                ?: toolIdsByIndex.getOrPut(index) {
-                                    "${responseId ?: "response"}:tool-$index"
+                            val rawIndex = toolCall["index"]?.jsonPrimitiveOrNull?.intOrNull
+                            val rawId = toolCall["id"]?.jsonPrimitiveOrNull?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                            val index = when {
+                                rawIndex != null -> rawIndex
+                                rawId != null -> toolIdsByIndex.entries.firstOrNull { it.value == rawId }?.key
+                                    ?: (toolIdsByIndex.keys.maxOrNull()?.plus(1) ?: fallbackIndex)
+                                else -> fallbackIndex
+                            }
+                            val toolId = if (rawId != null) {
+                                val existingForOtherIndex = toolIdsByIndex.entries.any { it.key != index && it.value == rawId }
+                                val uniqueId = if (existingForOtherIndex) {
+                                    me.rerere.ai.agent.ToolCallNormalizer.normalizeToolCallId(
+                                        rawId = rawId,
+                                        usedIds = toolIdsByIndex.values.toMutableSet(),
+                                        prefix = "${responseId ?: "response"}:tool",
+                                        index = index,
+                                    )
+                                } else {
+                                    rawId
                                 }
-                            val function = toolCall["function"]?.jsonObjectOrNull
+                                toolIdsByIndex[index] = uniqueId
+                                uniqueId
+                            } else {
+                                toolIdsByIndex.getOrPut(index) {
+                                    me.rerere.ai.agent.ToolCallNormalizer.normalizeToolCallId(
+                                        rawId = null,
+                                        usedIds = toolIdsByIndex.values.toMutableSet(),
+                                        prefix = "${responseId ?: "response"}:tool",
+                                        index = index,
+                                    )
+                                }
+                            }
+                            val function = toolCall["function"]?.jsonObjectOrNull ?: toolCall
+                            val toolName = function["name"]?.jsonPrimitiveOrNull?.contentOrNull
+                                ?: toolCall["name"]?.jsonPrimitiveOrNull?.contentOrNull
+                                ?: ""
+                            val rawArgs = function["arguments"] ?: function["parameters"] ?: function["args"]
+                            val argsDelta = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(rawArgs, json)
                             addAll(streamState.append(
                                 UIMessage(
                                     role = MessageRole.ASSISTANT,
                                     parts = listOf(UIMessagePart.Tool(
                                         toolCallId = toolId,
-                                        toolName = function?.get("name")?.jsonPrimitive?.contentOrNull ?: "",
-                                        input = function?.get("arguments")?.jsonPrimitive?.contentOrNull ?: "",
+                                        toolName = toolName,
+                                        input = argsDelta,
                                         output = emptyList(),
                                     )),
                                 ),

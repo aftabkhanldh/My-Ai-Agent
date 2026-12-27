@@ -56,44 +56,52 @@ Checked against `feature/ruak-branding-assets` (contains `master` commit `990cc6
 
 ---
 
+## Phase 2 Root-Cause Analysis: "Unsupported tool-call format" / "could not execute tool"
+
+Verified directly in repository provider adapters and agent loop (no guesswork):
+1. **`ChatCompletionsAPI.kt` (lines 763, 767-768, 771):** Hard-threw `error("tool call type not supported: $type")` for any non-`"function"` type (e.g., `"tool"`, `"function_call"`), called `.jsonPrimitive` on `arguments` (crashing when OpenAI-compatible gateways send `arguments` as a JSON object instead of a string), and stored `""` for missing IDs.
+2. **`ChatCompletionsStreamDecoder.kt` (lines 55-76):** Called `.jsonPrimitive?.contentOrNull` on streamed `arguments` (crashes on object args), treated blank `""` IDs as valid, and mapped missing `index` chunks to `fallbackIndex = 0`, colliding parallel calls.
+3. **`ClaudeProvider.kt` (lines 825-835) & `ClaudeStreamDecoder.kt` (lines 73, 113, 146):** Assumed `input` is always a `JsonObject` (crashes on stringified JSON inputs), used `""` for missing IDs, and threw `error("Unknown content block index")` on out-of-order SSE deltas/stops.
+4. **`GoogleProvider.kt` (lines 628-633) & `GoogleStreamDecoder.kt` (lines 85-90):** Force-unwrapped `functionCall["name"]!!` and serialized missing `args` as literal `"null"`.
+5. **`ResponseAPI.kt` (lines 630-633) & `ResponseApiStreamDecoder.kt` (lines 97, 163):** Required `arguments` to be a `JsonPrimitive` string (crashing on object or missing args).
+6. **Plain-text / XML / fenced-JSON tool calls:** Free/open models often emit `<tool_call>...</tool_call>`, `<invoke name="...">...</invoke>`, or fenced ```` ```json ```` calls inside text content. `AgentLoop` ignored them, so runs ended silently without executing the tool.
+7. **`AgentLoop.kt`:** Allowed only 1 malformed-arg retry (`attempts <= 1`), dumped raw stack traces on unknown tools without listing available tool names, and had no `ToolCallFailed` finish reason or `skipAlreadyExecutedTool` idempotency hook.
+
 ## Done
 
 - Extracted `RUAK_upload.zip` into repo root, deleted zip, committed and pushed `feature/ruak-branding-assets` (`f0d5602`).
 - Completed repository audit and Section 1 verification.
-- Created `upgrade/p1-single-armv7-apk` branch.
-- **Phase 1 code & workflow updates:**
-  - `app/build.gradle.kts`: restricted `ndk.abiFilters` and `splits.abi` to `armeabi-v7a` only with `isUniversalApk = false`, bumped `versionCode` to `2`, closed `local.properties` stream safely with blank checks, and reused the configured `release` signing config for `debug` builds when present.
-  - `scripts/verify-armv7-apk.sh`: tightened to fail unless **exactly 1** `armeabi-v7a` APK exists (rejects `arm64-v8a`, `x86_64`, `x86`, `universal`, >1 APK, extra `lib/<abi>/` directories), verifies ELF32 `EM_ARM` headers, and requires `libsimple.so`, `libsqlite3x.so`, `libquickjs.so`, `libtermux.so`, and `libworkspace.so`. Passed 8/8 unit tests (valid, empty, >1 APK, universal, extra ABI, missing `.so`, wrong ELF, `dist` with `mapping.txt`).
-  - `.github/workflows/ci.yml`: triggers on `push` to `master`, `main`, and `upgrade/**` (plus `pull_request` and `workflow_dispatch`); optionally configures the permanent keystore for debug APKs when all 4 secrets exist (fails on partial config, warns on none), runs strict verifier, uploads `debug-apk-armeabi-v7a` artifact (14-day retention), and always cleans up signing files.
-  - `.github/workflows/build-apk.yml`: stages/verifies/releases only the single `armeabi-v7a` APK, sets `chmod 600` on signing files, uploads `release-apk-armeabi-v7a` workflow artifact, and updates release notes with `versionCode` and Data Backup reminder.
-  - `docs/SIGNING_FROM_PHONE.md`: updated Step 6 for single `armeabi-v7a` APK, debug keystore reuse, and Data Backup reminder.
-  - Both workflow YAMLs validated cleanly.
-  - Fixed AGP `checkSplitsConflicts` CI failure (`'armeabi-v7a' in ndk abiFilters cannot be present when splits abi filters are set`): applied `ndk.abiFilters` only for `bundle*` tasks and `splits.abi` (`include("armeabi-v7a")`, `isUniversalApk = false`) only for APK tasks.
-- **Phase 1 GitHub Actions CI GREEN (PR #5: `https://github.com/aftabkhanldh/My-Ai-Agent/pull/5`, commit `b27d891`):**
-  - `push` run `52115031826`: **SUCCESS** (8m05s; `web-app-check` 30s, `check` 7m56s).
-  - `pull_request` run `52115038337`: **SUCCESS** (6m48s).
-  - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.54 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 required core libs present (`libsimple.so`, `libsqlite3x.so`, `libquickjs.so`, `libtermux.so`, `libworkspace.so`).
-  - Uploaded artifact: `debug-apk-armeabi-v7a` (id `17977679789`, 59,392,937 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52115031826`.
-  - CI emitted expected warning that signing secrets are not yet configured (ephemeral runner debug keystore used until secrets are added).
+- **Phase 1 (`upgrade/p1-single-armv7-apk`, PR #5 — GREEN):**
+  - Restricted APK build, workflows, and `scripts/verify-armv7-apk.sh` to single `armeabi-v7a` APK (`app-github-armeabi-v7a-debug.apk`, **58.54 MB**, 11 ELF32 ARM libs, all 5 core libs verified).
+  - `push` run `52115031826` (**SUCCESS** 8m05s), `pull_request` run `52115038337` (**SUCCESS** 6m48s).
+- **Phase 2 implementation (`upgrade/p2-never-lose-work`, `versionCode = 3`):**
+  - **`ToolCallNormalizer.kt` + provider adapter fixes:** unified object/string/null arg extraction, blank/duplicate ID deduplication, and XML/fenced/JSON text tool-call extraction across `ChatCompletionsAPI`, `ChatCompletionsStreamDecoder`, `ClaudeProvider`, `ClaudeStreamDecoder`, `GoogleProvider`, `GoogleStreamDecoder`, `ResponseAPI`, and `ResponseApiStreamDecoder`.
+  - **`Agent.kt` & `AgentLoop.kt`:** max 2 schema-correction retries per tool (`ToolCallFailed` finish reason on exhaustion so runs never end silently), clean unknown-tool error listing available tools, text/XML fallback execution gated by `allowedToolNames`, and `skipAlreadyExecutedTool` idempotency hook.
+  - **`ProviderErrorClassifier.kt` & `Retry.kt`:** classifies 429 rate-limit, quota exhausted, 401 auth, context too long, timeout, and stream interruption into friendly messages; adds `RetryPolicy.NETWORK_WITH_RATE_LIMIT` without altering `RetryPolicy.NETWORK` tests.
+  - **Persistent `GitHubStagingStore.kt` & conflict detection:** atomic disk persistence (`filesDir/github_staging/`) keyed by conversation/repo/branch with `baseSha` preserved; `GitHubApiClient.detectRemoteConflicts` throws `GitHubConflictException` before commit instead of overwriting changed remote files; marks conflicts on staged entries.
+  - **`GitHubWipCheckpointer.kt`:** automatic safe WIP checkpoint commits to `ruak-wip/<conversation>` every 3 staged edits, on error/quota/rate-limit, and on Stop (enforces `GitHubBranchGuard` + `GitHubSecretScanner`; never clears active staged edits).
+  - **`AgentRunStore.kt`:** atomic run persistence (`filesDir/agent_runs/`), `recoverStaleRunningRuns()` after crash/force-stop, plan items, WIP backup metadata, and side-effect idempotency cache (blank IDs guarded).
+  - **`ChatService.kt`, `ChatRequestFactory.kt`, `ChatToolFactory.kt`, `Settings.kt`, `AppModule.kt`, `DataSourceModule.kt`:** per-step unthrottled Room checkpoints, auto-compaction retry on `CONTEXT_TOO_LONG`, ordered `fallbackModelIds` auto-switching, WIP hooks, idempotency recording, and `resumeAgentRun()`.
+  - **`ConversationUsageMeter.kt`, `ConversationUsageBar.kt`, `AgentRecoveryBanner.kt`, `ChatPage.kt`:** measured tokens/cost bar (no guessed remaining quota), optional token/USD budget dialog with 80%/90%/exceeded warnings, Recovery/Resume banner, and Switch Model / Fallback Order dialog.
+  - **Unit tests:** `ToolCallNormalizerTest.kt`, `ProviderErrorClassifierTest.kt`, and `GitHubPhase2Test.kt`.
 
 ## In Progress
 
-- None — Phase 1 complete and awaiting user review (`merge karo` to merge PR #5; device-side checks `NOT TESTED`).
+- Pushing `upgrade/p2-never-lose-work`, opening Phase 2 PR (base `upgrade/p1-single-armv7-apk`), and waiting for green GitHub Actions CI before automatically starting Phase 3.
 
 ## Next
 
-- Start Phase 2 (`upgrade/p2-never-lose-work`) branched from `upgrade/p1-single-armv7-apk` once user confirms.
+- Automatically start Phase 3 (`upgrade/p3-agent-tools-autonomy`) once Phase 2 CI is green (do NOT merge either PR).
 - User optional setup: configure the 4 signing secrets on GitHub (`docs/SIGNING_FROM_PHONE.md`) so future CI debug & release builds install cleanly in place.
 
 ## Blockers / Notes
 
-- **Signing secrets not yet configured in GitHub:** `gh secret list` is empty. Until Aftab adds `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`, CI debug builds use the runner's ephemeral debug keystore (so future CI debug builds won't install over the current one without uninstalling once). Remind Aftab to run **Data Backup** before any reinstall or switch between `com.aftabkhanldh.aicoder.debug` and release `com.aftabkhanldh.aicoder`.
+- **Local VM Gradle offline:** Plugin resolution from `build-logic` is blocked in this VM, so compilation/unit tests/APK builds are verified on GitHub Actions CI.
+- **Signing secrets not yet configured in GitHub:** `gh secret list` is empty. Remind Aftab to run **Data Backup** before any reinstall or switch between `com.aftabkhanldh.aicoder.debug` and release `com.aftabkhanldh.aicoder`.
 - **Device testing:** Cannot test on physical Xiaomi Redmi 9A from VM; device checks will be marked `NOT TESTED` with a Hinglish test checklist.
 
 ## Decisions
 
-- **Keep `app/src/main/jniLibs/{arm64-v8a,x86_64}` on disk** for now to avoid unnecessary deletions; `abiFilters` + `splits` strictly prevent them from being packaged into APKs.
-- **Branch `upgrade/p1-single-armv7-apk` from `feature/ruak-branding-assets`** so Phase 1 has the extracted assets and master prompt; open PR against `feature/ruak-branding-assets` so the diff contains only Phase 1 changes.
-- **Keep `build-apk.yml` on `workflow_dispatch`** (requires secrets + cuts a release), while adding `upgrade/**` to `ci.yml` push triggers and adding `actions/upload-artifact@v4` to both workflows so the APK is downloadable from any run.
-- **Keep `versionName = "0.1.0"` and bump `versionCode` from `1` to `2`** for Phase 1.
-- **Share permanent keystore with `debug` buildType when `local.properties` provides it** (only in CI when all 4 secrets are set, cleaned up in `if: always()`), never failing fork PRs or secret-less repos.
+- **Use atomic JSON files (`filesDir/github_staging`, `filesDir/agent_runs`)** instead of adding Room v37 so existing user databases stay migration-free and both stores are trivially JVM unit-testable.
+- **Keep `RetryPolicy.NETWORK` contract unchanged** (tested by `RetryTest`) and introduce `RetryPolicy.NETWORK_WITH_RATE_LIMIT` for agent runs.
+- **Bump `versionCode` to `3`** for Phase 2 build.

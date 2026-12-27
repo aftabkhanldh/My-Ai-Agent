@@ -82,4 +82,14 @@ object GitHubBranchGuard {
         }.format(Date())
         return "$prefix/$slug-$stamp"
     }
+
+    fun wipBranchName(conversationId: String): String {
+        val clean = conversationId
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .take(12)
+            .ifEmpty { "session" }
+        return "ruak-wip/$clean"
+    }
 }

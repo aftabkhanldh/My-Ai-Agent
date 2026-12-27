@@ -49,6 +49,7 @@ class ChatToolFactory(
     private val gitHubClient: me.rerere.rikkahub.data.github.GitHubApiClient,
     private val gitHubStagingStore: me.rerere.rikkahub.data.github.GitHubStagingStore,
     private val apiConnectorClient: me.rerere.rikkahub.data.connectors.ApiConnectorClient,
+    private val agentRunStore: me.rerere.rikkahub.data.agent.AgentRunStore? = null,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -62,6 +63,7 @@ class ChatToolFactory(
         githubAgentEnabled: Boolean = false,
         githubAutoCommit: Boolean = false,
         onSwitchGitHubBranch: (suspend (String) -> Unit)? = null,
+        onAutoCheckpoint: (suspend (String) -> Unit)? = null,
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
@@ -89,6 +91,7 @@ class ChatToolFactory(
                         defaultBranch = githubBaseBranch,
                         autoCommitFeatureBranches = githubAutoCommit,
                         onSwitchBranch = onSwitchGitHubBranch,
+                        onAutoCheckpoint = onAutoCheckpoint,
                     )
                 )
             }
@@ -128,7 +131,35 @@ class ChatToolFactory(
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
-        return if (canReadToolOutputs) tools.map(::withOutputTruncation) else tools
+        val wrappedTools = if (agentRunStore != null) {
+            val cid = conversationId.toString()
+            tools.map { tool ->
+                if (tool.name !in me.rerere.rikkahub.data.agent.AgentRunStore.IDEMPOTENT_SIDE_EFFECT_TOOLS) {
+                    tool
+                } else {
+                    val originalExec = tool.execute
+                    tool.copy(execute = { input ->
+                        val result = originalExec(input)
+                        val textOut = result.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                        val looksLikeError = textOut.trimStart().startsWith("{\"error\"") ||
+                            textOut.contains("Conflict detected", ignoreCase = true)
+                        if (!looksLikeError) {
+                            agentRunStore.recordSideEffectCompleted(
+                                conversationId = cid,
+                                toolCallId = "",
+                                toolName = tool.name,
+                                argsJson = input.toString(),
+                                outputJson = textOut,
+                            )
+                        }
+                        result
+                    })
+                }
+            }
+        } else {
+            tools
+        }
+        return if (canReadToolOutputs) wrappedTools.map(::withOutputTruncation) else wrappedTools
     }
 
     private fun withOutputTruncation(tool: Tool): Tool {
