@@ -20,6 +20,9 @@ android {
         }
     }
 
+    // AppBundle tasks usually contain "bundle" in their name
+    val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
+
     defaultConfig {
         applicationId = "com.aftabkhanldh.aicoder"
         minSdk = 26
@@ -29,8 +32,11 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        ndk {
-            abiFilters += listOf("armeabi-v7a")
+        // AGP forbids setting both ndk.abiFilters and splits.abi filters for the same ABI when building APKs.
+        if (isBuildingBundle) {
+            ndk {
+                abiFilters += listOf("armeabi-v7a")
+            }
         }
 
         val ruakLocalProps = Properties().apply {
@@ -49,13 +55,12 @@ android {
 
     splits {
         abi {
-            // AppBundle tasks usually contain "bundle" in their name
-            //noinspection WrongGradleMethod
-            val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
             isEnable = !isBuildingBundle
-            reset()
-            include("armeabi-v7a")
-            isUniversalApk = false
+            if (!isBuildingBundle) {
+                reset()
+                include("armeabi-v7a")
+                isUniversalApk = false
+            }
         }
     }
 

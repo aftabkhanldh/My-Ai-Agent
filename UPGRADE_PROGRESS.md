@@ -68,10 +68,11 @@ Checked against `feature/ruak-branding-assets` (contains `master` commit `990cc6
   - `.github/workflows/build-apk.yml`: stages/verifies/releases only the single `armeabi-v7a` APK, sets `chmod 600` on signing files, uploads `release-apk-armeabi-v7a` workflow artifact, and updates release notes with `versionCode` and Data Backup reminder.
   - `docs/SIGNING_FROM_PHONE.md`: updated Step 6 for single `armeabi-v7a` APK, debug keystore reuse, and Data Backup reminder.
   - Both workflow YAMLs validated cleanly.
+  - Fixed AGP `checkSplitsConflicts` CI failure (`'armeabi-v7a' in ndk abiFilters cannot be present when splits abi filters are set`): applied `ndk.abiFilters` only for `bundle*` tasks and `splits.abi` (`include("armeabi-v7a")`, `isUniversalApk = false`) only for APK tasks.
 
 ## In Progress
 
-- Pushing `upgrade/p1-single-armv7-apk`, opening Phase 1 PR (base `feature/ruak-branding-assets`), and waiting for GitHub Actions CI (`Android CI Check`) to finish green.
+- Pushing AGP conflict fix on `upgrade/p1-single-armv7-apk` and waiting for GitHub Actions CI (`Android CI Check`) on PR #5 to finish green.
 
 ## Next
 
