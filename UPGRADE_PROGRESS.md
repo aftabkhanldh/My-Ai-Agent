@@ -46,7 +46,7 @@ Checked against `feature/ruak-branding-assets` (contains `master` commit `990cc6
 
 - [x] **Phase 1:** Single `armeabi-v7a` APK only, strict verifier & CI/release workflows, run CI on `upgrade/**`, stable signing hook for both release & debug builds, bump `versionCode` to `2` (`upgrade/p1-single-armv7-apk`, PR #5).
 - [x] **Phase 2:** Never lose work — persist staged edits + conflict detection, `ruak-wip/<conversation>` checkpoint commits, persist agent run with Resume & idempotency, diagnose & normalize malformed tool calls + retry + tests, friendly provider error recovery + context compaction + fallback models, usage/cost meter with 80%/90% warnings (`upgrade/p2-never-lose-work`, PR #6).
-- [~] **Phase 3:** Agent tools & autonomy — audit existing tools, add missing GitHub/workflow/issue/release/plan/checkpoint tools, Godot AR11 headless import workflow template, Ask/Auto approval mode with always-confirm protected actions, PAT permission guidance & prompt-injection hardening (`upgrade/p3-agent-tools-autonomy`).
+- [x] **Phase 3:** Agent tools & autonomy — audit existing tools, add missing GitHub/workflow/issue/release/plan/checkpoint tools, Godot AR11 headless import workflow template, Ask/Auto approval mode with always-confirm protected actions, PAT permission guidance & prompt-injection hardening (`upgrade/p3-agent-tools-autonomy`, PR #7).
 - [ ] **Phase 4:** Background & floating progress — extend `ChatGenerationForegroundService` + partial wake lock + notifications, optional `SYSTEM_ALERT_WINDOW` floating status bubble with Q&A from saved run state, permission screen incl. MIUI Autostart fallback (no Accessibility required).
 - [ ] **Phase 5:** Startup — measure cold start, SDK 30 first-frame branded `windowBackground`, move heavy init off main thread/first frame, ~3 s branded cold-start splash with real progress bar & percent (warm start immediate).
 - [ ] **Phase 6:** Antigravity tab & in-app browser — diagnose blank WebView, fix popups/file chooser/downloads/desktop toggle/PTR/error+retry/memory release, add safe normal browser (max 3 tabs, history, clear data), honest Google OAuth messaging + open official app/Play Store.
@@ -91,9 +91,7 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
     - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.67 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
     - Uploaded artifact: `debug-apk-armeabi-v7a` (id `17981467725`, 59,522,961 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52121842761`.
 
-## In Progress
-
-- **Phase 3 (`upgrade/p3-agent-tools-autonomy`, branched from `upgrade/p2-never-lose-work` at `bc1e2b1`, `versionCode = 4`):**
+- **Phase 3 implementation (`upgrade/p3-agent-tools-autonomy`, branched from `upgrade/p2-never-lose-work` at `bc1e2b1`, `versionCode = 4`, commit `851df42`):**
   - **Existing tools reused (not duplicated):** `github_read_file` already supports line ranges (`start_line`/`end_line`), `github_list_files` already supports recursive trees (`recursive = true`), `github_trigger_workflow` already supports `rerun_run_id`, and `FileProvider` (`${applicationId}.fileprovider`) already exposes `<cache-path>`.
   - **New Phase 3 tools (`GitHubPhase3Tools.kt`):** `github_multi_edit` (atomic multi-replacement via `computeAtomicMultiEdits`), `github_compare_branches`, `github_commit_history`, `github_revert_commit` (stages revert safely without rewriting history; always confirms), `github_pr_diff`, `github_cancel_workflow`, `github_wait_workflow` (bounded 10–180 s poll), `github_download_apk_artifact` (streams zip max 150 MB to `cacheDir/artifacts` and extracts `.apk`), `github_list_issues`, `github_read_issue`, `github_create_issue`, `github_comment_issue`, `github_list_releases`, `github_read_release`, `github_stage_godot_workflow`, `agent_update_plan`, `save_progress`.
   - **Approval policy (`GitHubApprovalPolicy.kt`):** Default `AUTO` mode skips prompts for read, local edit, create branch, feature-branch commit/push, PR creation, workflow run/cancel, and issue ops. `ASK` mode prompts for all mutating ops. Both modes **always** require confirmation for `MERGE_PR`, `DELETE_BRANCH`, `DELETE_REPO`, `FORCE_PUSH`, `HISTORY_REWRITE`, `REVERT_COMMIT`, `CHANGE_SECRETS`, `CHANGE_SETTINGS`, `PUBLISH_RELEASE`, protected/default branches, and commits touching `.github/workflows/`, `.github/actions/`, `.github/secrets`, `.github/codeowners`, `.env`, `.keystore`, or `.jks`. Wired into `GitHubHubPage.kt`.
@@ -103,11 +101,19 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
   - **In-chat plan & APK installer (`AgentPlanAndArtifactBar.kt`, `ApkInstaller.kt`, `AndroidManifest.xml`):** Displays live `agent_update_plan` progress and a 1-tap `Install` APK bar using `FileProvider` + `REQUEST_INSTALL_PACKAGES` permission check/settings fallback on API 26+.
   - **JSON hardening:** Safe casts in `GitHubApiClient.parseComment` / `parseIssue` for null `user`/`line`/`labels`.
   - **Unit tests:** `GitHubPhase3Test.kt` + updated `GitHubAgentToolsTest.kt` (`approvalMode = APPROVAL_MODE_ASK` on the Ask-mode test).
+  - **Phase 3 GitHub Actions CI GREEN (PR #7: `https://github.com/aftabkhanldh/My-Ai-Agent/pull/7`, commit `851df42`):**
+    - `push` run `52123902049`: **SUCCESS** (`web-app` 25s, `Android` 5m39s).
+    - `pull_request` run `52123928124`: **SUCCESS** (`web-app` 38s, `Android` 7m07s).
+    - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.75 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
+    - Uploaded artifact: `debug-apk-armeabi-v7a` (id `17981962337`, 59,614,433 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52123902049`.
+
+## In Progress
+
+- None. PR #5 (Phase 1), PR #6 (Phase 2), and PR #7 (Phase 3) are all **GREEN** and awaiting user review / `"merge karo"`.
 
 ## Next
 
-- Push `upgrade/p3-agent-tools-autonomy`, open PR #7 (base `upgrade/p2-never-lose-work`), and verify green GitHub Actions CI (do NOT merge any PR).
-- Record green Phase 3 CI results & APK artifact ID, then deliver combined Hinglish report for Phase 2 & Phase 3.
+- Wait for user review and Redmi 9A testing feedback on Phase 2 (PR #6) and Phase 3 (PR #7), or start Phase 4 (background & floating progress) when requested.
 
 ## Blockers / Notes
 
