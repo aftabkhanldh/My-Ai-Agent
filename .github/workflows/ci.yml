@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - main
+      - 'upgrade/**'
   pull_request:
   workflow_dispatch:
 
@@ -33,7 +34,7 @@ jobs:
         run: node scripts/test-web-app.mjs
 
   check:
-    name: Android unit tests & debug APK
+    name: Android unit tests & single armeabi-v7a debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -72,20 +73,58 @@ jobs:
           chmod +x gradlew
           ./gradlew test --continue --stacktrace
 
-      - name: Build GitHub Debug APK
+      - name: Prepare optional fixed signing key for stable debug updates
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          SET_COUNT=0
+          MISSING=""
+          [ -n "$KEYSTORE_BASE64" ] && SET_COUNT=$((SET_COUNT + 1)) || MISSING="$MISSING KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] && SET_COUNT=$((SET_COUNT + 1)) || MISSING="$MISSING KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] && SET_COUNT=$((SET_COUNT + 1)) || MISSING="$MISSING KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] && SET_COUNT=$((SET_COUNT + 1)) || MISSING="$MISSING KEY_PASSWORD"
+
+          if [ "$SET_COUNT" -eq 4 ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$GITHUB_WORKSPACE/app/release.keystore"
+            chmod 600 "$GITHUB_WORKSPACE/app/release.keystore"
+            {
+              printf 'storeFile=%s\n' "$GITHUB_WORKSPACE/app/release.keystore"
+              printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+              printf 'keyAlias=%s\n' "$KEY_ALIAS"
+              printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+            } > "$GITHUB_WORKSPACE/local.properties"
+            chmod 600 "$GITHUB_WORKSPACE/local.properties"
+            echo "Stable signing keystore configured for debug APK."
+          elif [ "$SET_COUNT" -eq 0 ]; then
+            echo "::warning::Signing secrets are not configured yet (see docs/SIGNING_FROM_PHONE.md). This debug APK will use an ephemeral runner debug keystore, so future CI debug builds will not install over it until secrets are added."
+          else
+            echo "::error::Incomplete signing secrets configured. Missing:$MISSING"
+            exit 1
+          fi
+
+      - name: Build GitHub Debug APK (armeabi-v7a only)
         env:
           GITHUB_OAUTH_CLIENT_ID: ${{ secrets.GITHUB_OAUTH_CLIENT_ID }}
         run: ./gradlew assembleGithubDebug --stacktrace
 
-      - name: Verify armeabi-v7a folder and full native library parity
+      - name: Verify single armeabi-v7a APK and core native libraries
         run: |
           ls -lh app/build/outputs/apk/github/debug/
           bash scripts/verify-armv7-apk.sh app/build/outputs/apk/github/debug
 
-      - name: Upload Debug APK artifact
+      - name: Upload single armeabi-v7a Debug APK artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: debug-apk
-          path: app/build/outputs/apk/github/debug/*.apk
-          retention-days: 7
+          name: debug-apk-armeabi-v7a
+          path: app/build/outputs/apk/github/debug/*-armeabi-v7a-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Cleanup signing credentials
+        if: always()
+        run: |
+          rm -f "$GITHUB_WORKSPACE/app/release.keystore" "$GITHUB_WORKSPACE/local.properties"
