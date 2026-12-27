@@ -48,7 +48,7 @@ Checked against `feature/ruak-branding-assets` (contains `master` commit `990cc6
 - [x] **Phase 2:** Never lose work — persist staged edits + conflict detection, `ruak-wip/<conversation>` checkpoint commits, persist agent run with Resume & idempotency, diagnose & normalize malformed tool calls + retry + tests, friendly provider error recovery + context compaction + fallback models, usage/cost meter with 80%/90% warnings (`upgrade/p2-never-lose-work`, PR #6).
 - [x] **Phase 3:** Agent tools & autonomy — audit existing tools, add missing GitHub/workflow/issue/release/plan/checkpoint tools, Godot AR11 headless import workflow template, Ask/Auto approval mode with always-confirm protected actions, PAT permission guidance & prompt-injection hardening (`upgrade/p3-agent-tools-autonomy`, PR #7).
 - [x] **Phase 4:** Background & floating progress — extend `ChatGenerationForegroundService` + partial wake lock + notifications, optional `SYSTEM_ALERT_WINDOW` floating status bubble with Q&A from saved run state, permission screen incl. MIUI Autostart fallback (no Accessibility required) (`upgrade/p4-background-floating-progress`, PR #8).
-- [ ] **Phase 5:** Startup — measure cold start, SDK 30 first-frame branded `windowBackground`, move heavy init off main thread/first frame, ~3 s branded cold-start splash with real progress bar & percent (warm start immediate).
+- [x] **Phase 5:** Startup — measure cold start, SDK 30 first-frame branded `windowBackground`, move heavy init off main thread/first frame, ~3 s branded cold-start splash with real progress bar & percent (warm start immediate) (`upgrade/p5-fast-startup-splash`, PR #9).
 - [ ] **Phase 6:** Antigravity tab & in-app browser — diagnose blank WebView, fix popups/file chooser/downloads/desktop toggle/PTR/error+retry/memory release, add safe normal browser (max 3 tabs, history, clear data), honest Google OAuth messaging + open official app/Play Store.
 - [ ] **Phase 7:** Branding, defaults, Developer section — single `RUAK AGENT` default assistant with `ruak_logo.png` + safe migration, default user `Aftab Khan` with `aftab_profile.png`, About/launcher/notification icons (single-color silhouette), Developer page with animated photo frame & links.
 - [ ] **Phase 8:** Voice — zero-setup Android `SpeechRecognizer` (hi-IN/en-IN/Hinglish) fallback, system TTS (`en-IN`/`hi-IN`) + cloud TTS skipping code/diffs/links, hands-free mode with barge-in & voice commands (never approves protected actions).
@@ -121,18 +121,25 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
     - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.79 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
     - Uploaded artifact (`push`): `debug-apk-armeabi-v7a` (id `17985215775`, 59,651,575 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52130849237`.
 
-## In Progress
-
-- **Phase 5 (`upgrade/p5-fast-startup-splash`, branched from `upgrade/p4-background-floating-progress` at `0fb029c`, `versionCode = 6`):**
+- **Phase 5 implementation (`upgrade/p5-fast-startup-splash`, branched from `upgrade/p4-background-floating-progress` at `0fb029c`, `versionCode = 6`, commit `dac1a92`):**
   - **Cold-start measurement & audit:** Physical Redmi 9A `am start -W` cold-start timing is `NOT MEASURED` (no device connected in VM). Static audit found: (1) plain `#FF090C11` `windowBackground` in `values/themes.xml` & `values-night/themes.xml` (SDK 30 ignores `values-v31`); (2) unconditional `runBlocking(Dispatchers.IO)` in `RikkaHubApp.onCreate` for `BackupManager.applyPendingRestore`; (3) `AppScope` uses `Dispatchers.Main`, running `incrementLaunchCount`, `updateModelsDev`, and `startWebServerIfEnabled` on main thread; (4) all 12 maintenance/cleanup/network jobs fired at `t=0ms` competing with Room/DataStore/Compose; (5) synchronous `simple_dict` recursive deletion in `AppDatabaseFactory.onOpen`; (6) fixed `1150ms` indeterminate splash with no progress/percent and no warm-start skip.
   - **First-frame branded launch window (SDK 30+):** Added `res/drawable/ruak_splash_window.xml` (`<layer-list>` `#FF090C11` + centered `720x1280` `ruak_splash_art.webp`, 88 KB) and wired it into `values/themes.xml`, `values-night/themes.xml`, and `values-v31/themes.xml`. Cleared to solid `#FF090C11` after splash / on warm start to avoid overdraw.
   - **Off-main-thread init & deferral (`RikkaHubApp.kt`, `BackupManager.kt`, `AppDatabaseFactory.kt`):** Added `BackupManager.hasPendingRestore()` guard, warmed `SettingsStore` and `AppDatabase` on `Dispatchers.IO`, fixed `AppScope` disk/network jobs to explicitly use `Dispatchers.IO`, deferred 13 non-critical maintenance tasks until `3.2s` after cold start, and offloaded `simple_dict` deletion to a `MIN_PRIORITY` background thread.
   - **~3 s real-progress cold-start splash & telemetry (`StartupCoordinator.kt`, `RuakSplashOverlay.kt`, `RouteActivity.kt`):** Tracks `RuakStartup` milestones (`appCreate`, `firstFrame`, `SETTINGS`, `DATABASE`, `splashDone`), renders determinate cyan→gold progress bar + live status label + exact percent (`0%–100%`), holds open past `3s` / `6s` soft cap **only** while `DatabaseMigrationTracker.state is Migrating`, and skips delay completely on warm starts (`savedInstanceState != null` or already shown in process).
   - **Unit tests:** `StartupCoordinatorTest.kt`.
+  - **Phase 5 GitHub Actions CI GREEN (PR #9: `https://github.com/aftabkhanldh/My-Ai-Agent/pull/9`, commit `dac1a92`):**
+    - `push` run `52137454483`: **SUCCESS** (`web-app` 31s, `Android` 7m01s).
+    - `pull_request` run `52137487335`: **SUCCESS** (`web-app` 23s, `Android` 6m14s).
+    - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.80 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
+    - Uploaded artifact (`push`): `debug-apk-armeabi-v7a` (id `17987551375`, 59,665,341 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52137454483`.
+
+## In Progress
+
+- None. PR #5 (Phase 1), PR #6 (Phase 2), PR #7 (Phase 3), PR #8 (Phase 4), and PR #9 (Phase 5) are all **GREEN** and awaiting user review / `"merge karo"` or next phase instruction.
 
 ## Next
 
-- Push `upgrade/p5-fast-startup-splash`, open PR #9 (base `upgrade/p4-background-floating-progress`), and verify green GitHub Actions CI (do NOT merge any PR).
+- Ask user whether to start Phase 6 (Antigravity tab & in-app browser) or wait for Redmi 9A testing feedback / `"merge karo"`.
 
 ## Blockers / Notes
 
