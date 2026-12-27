@@ -84,15 +84,21 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
   - **`ChatService.kt`, `ChatRequestFactory.kt`, `ChatToolFactory.kt`, `Settings.kt`, `AppModule.kt`, `DataSourceModule.kt`:** per-step unthrottled Room checkpoints, auto-compaction retry on `CONTEXT_TOO_LONG`, ordered `fallbackModelIds` auto-switching, WIP hooks, idempotency recording, and `resumeAgentRun()`.
   - **`ConversationUsageMeter.kt`, `ConversationUsageBar.kt`, `AgentRecoveryBanner.kt`, `ChatPage.kt`:** measured tokens/cost bar (no guessed remaining quota), optional token/USD budget dialog with 80%/90%/exceeded warnings, Recovery/Resume banner, and Switch Model / Fallback Order dialog.
   - **Unit tests:** `ToolCallNormalizerTest.kt`, `ProviderErrorClassifierTest.kt`, and `GitHubPhase2Test.kt`.
+  - **Settings registration fix (`9ef109d`):** registered `fallbackModelIds`, `tokenBudgetPerConversation`, and `costBudgetUsdPerConversation` in `PreferencesStore.kt`, `SettingsFields.kt`, and `SettingsFieldsTest.kt`.
+  - **Phase 2 GitHub Actions CI GREEN (PR #6: `https://github.com/aftabkhanldh/My-Ai-Agent/pull/6`, commit `9ef109d`):**
+    - `push` run `52121842761`: **SUCCESS** (8m35s; `web-app-check` 23s, `check` 8m28s).
+    - `pull_request` run `52121852005`: **SUCCESS** (7m52s).
+    - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.67 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
+    - Uploaded artifact: `debug-apk-armeabi-v7a` (id `17981467725`, 59,522,961 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52121842761`.
 
 ## In Progress
 
-- Pushing `upgrade/p2-never-lose-work`, opening Phase 2 PR (base `upgrade/p1-single-armv7-apk`), and waiting for green GitHub Actions CI before automatically starting Phase 3.
+- Starting Phase 3 (`upgrade/p3-agent-tools-autonomy`, branched from `upgrade/p2-never-lose-work`, `versionCode = 4`).
 
 ## Next
 
-- Automatically start Phase 3 (`upgrade/p3-agent-tools-autonomy`) once Phase 2 CI is green (do NOT merge either PR).
-- User optional setup: configure the 4 signing secrets on GitHub (`docs/SIGNING_FROM_PHONE.md`) so future CI debug & release builds install cleanly in place.
+- Implement missing Phase 3 GitHub/workflow/issue/release/plan/checkpoint tools, Godot AR11 headless workflow template, Ask/Auto approval modes with always-confirm protected actions, fine-grained PAT permission guidance, and prompt-injection hardening.
+- Open Phase 3 PR (base `upgrade/p2-never-lose-work`) and verify green GitHub Actions CI (do NOT merge any PR).
 
 ## Blockers / Notes
 
