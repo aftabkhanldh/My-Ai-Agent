@@ -46,14 +46,18 @@ fun createGitHubAgentTools(
     autoCommitFeatureBranches: Boolean = false,
     onSwitchBranch: (suspend (String) -> Unit)? = null,
     onAutoCheckpoint: (suspend (String) -> Unit)? = null,
+    agentRunStore: me.rerere.rikkahub.data.agent.AgentRunStore? = null,
+    artifactDownloadDir: java.io.File? = null,
+    onApkDownloaded: ((java.io.File) -> Unit)? = null,
 ): List<Tool> {
     if (!gitHubConfig.isConnected) return emptyList()
     val repoRef = GitHubRepoRef.parse(repoFullName) ?: return emptyList()
     val cid = conversationId.toString()
     var activeBranch = branch.ifBlank { defaultBranch.orEmpty().ifBlank { "main" } }
     val effectiveBase = defaultBranch?.takeIf { it.isNotBlank() } ?: "main"
+    val approvalMode = gitHubConfig.parsedApprovalMode
     val autoCommitAllowed: () -> Boolean = {
-        autoCommitFeatureBranches &&
+        (autoCommitFeatureBranches || approvalMode == me.rerere.rikkahub.data.github.GitHubApprovalMode.AUTO) &&
             GitHubBranchGuard.checkCommitAllowed(activeBranch, effectiveBase) is GitHubBranchGuard.CheckResult.Allowed
     }
     var editsSinceCheckpoint = 0
@@ -136,7 +140,12 @@ fun createGitHubAgentTools(
                     required = listOf("branch_name"),
                 )
             },
-            needsApproval = { true },
+            needsApproval = {
+                me.rerere.rikkahub.data.github.GitHubApprovalPolicy.requiresConfirmation(
+                    mode = approvalMode,
+                    action = me.rerere.rikkahub.data.github.GitHubAgentAction.CREATE_BRANCH,
+                )
+            },
             execute = { input ->
                 val params = input.jsonObject
                 val newName = params.reqString("branch_name")
@@ -250,7 +259,7 @@ fun createGitHubAgentTools(
                         put("source", source)
                         put("total_lines", totalLines)
                         put("range", if (slice.isEmpty()) "0-0" else "$start-$end")
-                        put("content", slice)
+                        put("content", me.rerere.rikkahub.data.github.PromptInjectionGuard.wrapUntrustedData("file:$path", slice, gitHubConfig.accessToken, 48_000))
                     }.toString()
                 )
             },
@@ -284,10 +293,15 @@ fun createGitHubAgentTools(
                                             put("url", h.htmlUrl)
                                             put(
                                                 "matches",
-                                                buildJsonArray {
-                                                    h.textMatches.forEach {
-                                                        add(kotlinx.serialization.json.JsonPrimitive(it))
-                                                    }
+                                                if (h.textMatches.isEmpty()) {
+                                                    ""
+                                                } else {
+                                                    me.rerere.rikkahub.data.github.PromptInjectionGuard.wrapUntrustedData(
+                                                        source = "search:${h.path}",
+                                                        content = h.textMatches.joinToString("\n"),
+                                                        secretToken = gitHubConfig.accessToken,
+                                                        maxChars = 4_000,
+                                                    )
                                                 }
                                             )
                                         }
@@ -464,7 +478,16 @@ fun createGitHubAgentTools(
             },
             // Safe Diff default requires approval; Auto-Commit bypasses approval ONLY on non-protected feature branches.
             // Protected branch & secret scan hard-blocks still run unconditionally inside commitChangesAtomic.
-            needsApproval = { !autoCommitAllowed() },
+            needsApproval = {
+                val stagedPaths = stagingStore.getChanges(cid, repoRef.fullName, activeBranch).map { it.path }
+                me.rerere.rikkahub.data.github.GitHubApprovalPolicy.requiresConfirmation(
+                    mode = approvalMode,
+                    action = me.rerere.rikkahub.data.github.GitHubAgentAction.COMMIT_FEATURE,
+                    targetBranch = activeBranch,
+                    defaultBranch = effectiveBase,
+                    touchedPaths = stagedPaths,
+                )
+            },
             execute = { input ->
                 val message = input.jsonObject.reqString("message")
                 val changes = stagingStore.getChanges(cid, repoRef.fullName, activeBranch)
@@ -519,7 +542,7 @@ fun createGitHubAgentTools(
         ),
         Tool(
             name = "github_create_pr",
-            description = "Open a GitHub Pull Request from the active branch (or specified head branch) into base branch. ALWAYS requires explicit user approval.",
+            description = "Open a GitHub Pull Request from the active branch (or specified head branch) into base branch. Auto-runs in Auto mode; requires confirmation in Ask mode.",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
@@ -532,8 +555,12 @@ fun createGitHubAgentTools(
                     required = listOf("title", "body"),
                 )
             },
-            // Hard invariant: never open PR without explicit user approval.
-            needsApproval = { true },
+            needsApproval = {
+                me.rerere.rikkahub.data.github.GitHubApprovalPolicy.requiresConfirmation(
+                    mode = approvalMode,
+                    action = me.rerere.rikkahub.data.github.GitHubAgentAction.CREATE_PR,
+                )
+            },
             execute = { input ->
                 val params = input.jsonObject
                 val title = params.reqString("title")
@@ -660,7 +687,7 @@ fun createGitHubAgentTools(
                                 }
                             }
                         )
-                        put("logs", logs)
+                        put("logs", me.rerere.rikkahub.data.github.PromptInjectionGuard.wrapUntrustedData("workflow:$runId", logs, gitHubConfig.accessToken, 24_000))
                     }.toString()
                 )
             },
@@ -759,7 +786,12 @@ fun createGitHubAgentTools(
                     },
                 )
             },
-            needsApproval = { !autoCommitAllowed() },
+            needsApproval = {
+                me.rerere.rikkahub.data.github.GitHubApprovalPolicy.requiresConfirmation(
+                    mode = approvalMode,
+                    action = me.rerere.rikkahub.data.github.GitHubAgentAction.RUN_WORKFLOW,
+                )
+            },
             execute = { input ->
                 val params = input.jsonObject
                 val rerunId = params.optLong("rerun_run_id")
@@ -790,7 +822,7 @@ fun createGitHubAgentTools(
         ),
         Tool(
             name = "github_merge_pr",
-            description = "Merge an open Pull Request into the base branch. ALWAYS requires explicit user approval. Optionally deletes the head branch after merge (skips protected/default branches).",
+            description = "Merge an open Pull Request into the base branch. ALWAYS requires explicit user approval in every mode. Optionally deletes the head branch after merge (skips protected/default branches).",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
@@ -801,8 +833,13 @@ fun createGitHubAgentTools(
                     required = listOf("pr_number"),
                 )
             },
-            // Hard invariant: merging a PR ALWAYS requires explicit user approval even if Auto-Commit is enabled.
-            needsApproval = { true },
+            // Hard invariant: merging a PR ALWAYS requires explicit user approval in EVERY mode.
+            needsApproval = {
+                me.rerere.rikkahub.data.github.GitHubApprovalPolicy.requiresConfirmation(
+                    mode = approvalMode,
+                    action = me.rerere.rikkahub.data.github.GitHubAgentAction.MERGE_PR,
+                )
+            },
             execute = { input ->
                 val params = input.jsonObject
                 val prNumber = params.optInt("pr_number")
@@ -862,6 +899,18 @@ fun createGitHubAgentTools(
                 )
             },
         ),
+    ) + createGitHubPhase3Tools(
+        gitHubConfig = gitHubConfig,
+        gitHubClient = gitHubClient,
+        stagingStore = stagingStore,
+        cid = cid,
+        repoRef = repoRef,
+        activeBranchProvider = { activeBranch },
+        effectiveBase = effectiveBase,
+        onAutoCheckpoint = onAutoCheckpoint,
+        agentRunStore = agentRunStore,
+        artifactDownloadDir = artifactDownloadDir,
+        onApkDownloaded = onApkDownloaded,
     )
 }
 

@@ -92,6 +92,16 @@ class ChatToolFactory(
                         autoCommitFeatureBranches = githubAutoCommit,
                         onSwitchBranch = onSwitchGitHubBranch,
                         onAutoCheckpoint = onAutoCheckpoint,
+                        agentRunStore = agentRunStore,
+                        artifactDownloadDir = java.io.File(context.cacheDir, "artifacts"),
+                        onApkDownloaded = { apkFile ->
+                            val cid = conversationId.toString()
+                            agentRunStore?.update(cid) { existing ->
+                                (existing ?: me.rerere.rikkahub.data.agent.SavedAgentRun(conversationId = cid)).copy(
+                                    downloadedApkPath = apkFile.absolutePath,
+                                )
+                            }
+                        },
                     )
                 )
             }

@@ -20,6 +20,7 @@ data class GitHubConfig(
     val activeBranch: String = "",
     val activeBaseBranch: String = "main",
     val autoCommitFeatureBranches: Boolean = false,
+    val approvalMode: String = APPROVAL_MODE_AUTO,
 ) {
     val isConnected: Boolean
         get() = accessToken.isNotBlank() && login.isNotBlank()
@@ -30,10 +31,15 @@ data class GitHubConfig(
     val effectiveOAuthClientId: String
         get() = oauthClientId.trim()
 
+    val parsedApprovalMode: GitHubApprovalMode
+        get() = GitHubApprovalPolicy.parseMode(approvalMode)
+
     companion object {
         const val DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com"
         const val AUTH_METHOD_PAT = "pat"
         const val AUTH_METHOD_OAUTH = "oauth"
+        const val APPROVAL_MODE_ASK = "ask"
+        const val APPROVAL_MODE_AUTO = "auto"
         const val DEFAULT_OAUTH_SCOPES = "repo codespace workflow read:user"
     }
 }
@@ -234,3 +240,76 @@ data class GitHubRepoRef(
         }
     }
 }
+
+data class GitHubCompareResult(
+    val base: String,
+    val head: String,
+    val status: String,
+    val aheadBy: Int,
+    val behindBy: Int,
+    val totalCommits: Int,
+    val changedFiles: List<String>,
+    val htmlUrl: String,
+)
+
+data class GitHubCommitEntry(
+    val sha: String,
+    val message: String,
+    val author: String,
+    val date: String,
+    val htmlUrl: String,
+)
+
+data class GitHubCommitFileDelta(
+    val path: String,
+    val status: String, // added, removed, modified, renamed
+    val previousPath: String? = null,
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    val patch: String = "",
+)
+
+data class GitHubComment(
+    val id: Long,
+    val author: String,
+    val body: String,
+    val createdAt: String,
+    val htmlUrl: String,
+    val path: String? = null,
+    val line: Int? = null,
+)
+
+data class GitHubIssue(
+    val number: Int,
+    val title: String,
+    val body: String,
+    val state: String,
+    val author: String,
+    val labels: List<String>,
+    val commentsCount: Int,
+    val htmlUrl: String,
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+data class GitHubRelease(
+    val id: Long,
+    val tagName: String,
+    val name: String,
+    val body: String,
+    val draft: Boolean,
+    val prerelease: Boolean,
+    val htmlUrl: String,
+    val publishedAt: String,
+    val assetNames: List<String>,
+)
+
+data class GitHubArtifact(
+    val id: Long,
+    val name: String,
+    val sizeInBytes: Long,
+    val expired: Boolean,
+    val archiveDownloadUrl: String,
+    val createdAt: String,
+)
+

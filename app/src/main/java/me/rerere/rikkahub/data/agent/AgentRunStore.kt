@@ -50,6 +50,7 @@ data class SavedAgentRun(
     val totalTokensUsed: Long = 0L,
     val startedAtEpochMs: Long = 0L,
     val updatedAtEpochMs: Long = 0L,
+    val downloadedApkPath: String? = null,
     val completedSideEffects: List<CompletedToolAction> = emptyList(),
 )
 

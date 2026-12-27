@@ -308,6 +308,10 @@ class ChatRequestFactory(
                     appendLine()
                     append(tool.systemPrompt(turn.model, messages))
                 }
+                if (!turn.githubRepo.isNullOrBlank()) {
+                    appendLine()
+                    append(me.rerere.rikkahub.data.github.PromptInjectionGuard.SYSTEM_SECURITY_RULE)
+                }
             }
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))

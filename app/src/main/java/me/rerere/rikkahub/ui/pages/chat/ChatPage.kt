@@ -594,6 +594,31 @@ private fun ChatPageContent(
                     )
                 }
                 Column {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val apkPath = savedRun?.downloadedApkPath
+                    val apkFile = remember(apkPath) { apkPath?.let { java.io.File(it) }?.takeIf { it.exists() } }
+                    me.rerere.rikkahub.ui.components.agent.AgentPlanAndArtifactBar(
+                        planItems = savedRun?.planItems.orEmpty(),
+                        downloadedApkName = apkFile?.name,
+                        onInstallApk = {
+                            if (apkFile != null) {
+                                when (val res = me.rerere.rikkahub.data.github.ApkInstaller.launchInstall(context, apkFile)) {
+                                    is me.rerere.rikkahub.data.github.ApkInstallLaunchResult.LaunchedInstaller ->
+                                        toaster.show("Opening installer for ${apkFile.name}", type = ToastType.Info)
+                                    is me.rerere.rikkahub.data.github.ApkInstallLaunchResult.NeedsInstallPermission ->
+                                        toaster.show("Allow 'Install unknown apps', then tap Install again.", type = ToastType.Warning)
+                                    is me.rerere.rikkahub.data.github.ApkInstallLaunchResult.Failed ->
+                                        toaster.show(res.message, type = ToastType.Error)
+                                }
+                            }
+                        },
+                        onDismissApk = {
+                            agentRunStore.update(conversation.id.toString()) { existing ->
+                                (existing ?: me.rerere.rikkahub.data.agent.SavedAgentRun(conversationId = conversation.id.toString()))
+                                    .copy(downloadedApkPath = null)
+                            }
+                        },
+                    )
                     me.rerere.rikkahub.ui.components.agent.ConversationUsageBar(
                         snapshot = usageSnapshot,
                         onUpdateBudget = { tokenBudget, costBudgetUsd ->
