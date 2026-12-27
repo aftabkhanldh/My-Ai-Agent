@@ -49,7 +49,7 @@ Checked against `feature/ruak-branding-assets` (contains `master` commit `990cc6
 - [x] **Phase 3:** Agent tools & autonomy — audit existing tools, add missing GitHub/workflow/issue/release/plan/checkpoint tools, Godot AR11 headless import workflow template, Ask/Auto approval mode with always-confirm protected actions, PAT permission guidance & prompt-injection hardening (`upgrade/p3-agent-tools-autonomy`, PR #7).
 - [x] **Phase 4:** Background & floating progress — extend `ChatGenerationForegroundService` + partial wake lock + notifications, optional `SYSTEM_ALERT_WINDOW` floating status bubble with Q&A from saved run state, permission screen incl. MIUI Autostart fallback (no Accessibility required) (`upgrade/p4-background-floating-progress`, PR #8).
 - [x] **Phase 5:** Startup — measure cold start, SDK 30 first-frame branded `windowBackground`, move heavy init off main thread/first frame, ~3 s branded cold-start splash with real progress bar & percent (warm start immediate) (`upgrade/p5-fast-startup-splash`, PR #9).
-- [ ] **Phase 6:** Antigravity tab & in-app browser — diagnose blank WebView, fix popups/file chooser/downloads/desktop toggle/PTR/error+retry/memory release, add safe normal browser (max 3 tabs, history, clear data), honest Google OAuth messaging + open official app/Play Store.
+- [x] **Phase 6:** Antigravity tab & in-app browser — diagnose blank WebView, fix popups/file chooser/downloads/desktop toggle/PTR/error+retry/memory release, add safe normal browser (max 3 tabs, history, clear data), honest Google OAuth messaging + open official app/Play Store (`upgrade/p6-antigravity-browser`, PR #10).
 - [ ] **Phase 7:** Branding, defaults, Developer section — single `RUAK AGENT` default assistant with `ruak_logo.png` + safe migration, default user `Aftab Khan` with `aftab_profile.png`, About/launcher/notification icons (single-color silhouette), Developer page with animated photo frame & links.
 - [ ] **Phase 8:** Voice — zero-setup Android `SpeechRecognizer` (hi-IN/en-IN/Hinglish) fallback, system TTS (`en-IN`/`hi-IN`) + cloud TTS skipping code/diffs/links, hands-free mode with barge-in & voice commands (never approves protected actions).
 - [ ] **Phase 9:** Live Anime UI engine (optional, default OFF) — Compose Canvas live backgrounds, neon translucent theme/animations, original art only, Low/Med/High quality caps, pause/battery-saver/reduced-motion aware, zero per-frame allocations.
@@ -133,16 +133,22 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
     - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.80 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
     - Uploaded artifact (`push`): `debug-apk-armeabi-v7a` (id `17987551375`, 59,665,341 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52137454483`.
 
-## In Progress
-
-- **Phase 6 (`upgrade/p6-antigravity-browser`, branched from `upgrade/p5-fast-startup-splash` at `dd79568`, `versionCode = 7`):**
+- **Phase 6 implementation (`upgrade/p6-antigravity-browser`, branched from `upgrade/p5-fast-startup-splash` at `dd79568`, `versionCode = 7`, commit `ad7f3ab`):**
   - **Root cause of blank "Open web app" page (verified in `AntigravityTabPage.kt`):** (1) `setSupportMultipleWindows(false)` with no `onCreateWindow` handler silently dropped popups/`window.open` auth/workspace panes; (2) no `onConsoleMessage`, `onReceivedError`, `onReceivedHttpError`, `onReceivedSslError`, or `onRenderProcessGone` handlers surfaced JS/HTTP/low-RAM failures; (3) no file chooser, download listener, pull-to-refresh, or idle memory release; (4) Google OAuth blocks embedded WebViews and Custom Tab cookies never transfer back.
   - **Fixes & safe 3-tab browser (`BrowserModels.kt`, `AntigravityTabPage.kt`):** Tab strip (max 3 tabs, `key(currentTabId)` with safe detach/re-attach & immediate destroy on close), URL/Google Search bar (blocks `file:`/`content:`/`javascript:`/`data:`), Back/Forward/Reload, desktop viewport toggle preserving real WebView Chromium version (no OAuth UA spoofing), Pull-to-Refresh, popup/`window.open` inside app, file chooser, `DownloadManager` downloads, bounded disk-backed History (max 50), Clear Data (cookies/WebStorage/cache/history), SSL hard-cancel (`handler.cancel()`), zero JS bridge, Diagnostics dialog showing `WebView.getCurrentWebViewPackage()` + console/error log + `"Free Memory"`, 5-min idle auto-release, and honest Google Sign-In banner offering **Antigravity App / Play Store**, **Browser Tab**, and **Custom Tab**.
   - **Unit tests:** `BrowserModelsTest.kt`.
+  - **Phase 6 GitHub Actions CI GREEN (PR #10: `https://github.com/aftabkhanldh/My-Ai-Agent/pull/10`, commit `ad7f3ab`):**
+    - `pull_request` run `52140540930`: **SUCCESS** (`web-app` 42s, `Android` 6m13s).
+    - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.86 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
+    - Uploaded artifact (`pull_request`): `debug-apk-armeabi-v7a` (id `17988897502`, 59,725,684 bytes zipped, 14-day retention).
+
+## In Progress
+
+- Starting Phase 7 (`upgrade/p7-branding-developer`, `versionCode = 8`).
 
 ## Next
 
-- Push Phase 6, open PR #10, verify CI green, then proceed autonomously through Phases 7, 8, and 9.
+- Complete Phase 7, Phase 8, and Phase 9 autonomously with green CI on each PR.
 
 ## Blockers / Notes
 
