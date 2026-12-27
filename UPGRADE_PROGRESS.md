@@ -1,6 +1,6 @@
 # UPGRADE_PROGRESS.md — RUAK AGENT
 
-Last updated: 2026-12-27 (branch `upgrade/p3-agent-tools-autonomy`)
+Last updated: 2026-12-27 (branch `upgrade/p4-background-floating-progress`)
 Master prompt: `RUAK_Antigravity_Master_Prompt.md` (old `RUAK_AGENT_UPGRADE_PROMPT.md` ignored per instructions).
 Target device: Xiaomi Redmi 9A (M2006C3LI), Android 11 / SDK 30, 32-bit `armeabi-v7a`, ~2 GB RAM, MIUI.
 
@@ -109,11 +109,18 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 
 ## In Progress
 
-- None. PR #5 (Phase 1), PR #6 (Phase 2), and PR #7 (Phase 3) are all **GREEN** and awaiting user review / `"merge karo"`.
+- **Phase 4 (`upgrade/p4-background-floating-progress`, branched from `upgrade/p3-agent-tools-autonomy` at `5c2f7fd`, `versionCode = 5`):**
+  - **Existing components reused:** `ChatGenerationForegroundService`, `ChatNotificationManager`, `ChatFloatingTracker`, `ChatFloatingWindows`, `ChatFloatingContent`, `OverlayWindow` (no Accessibility needed), `SettingPreferencesNotificationPage`, and `AgentRunStore`.
+  - **Android 11 (SDK 30) notification fix (`NotificationUtil.kt`):** Guarded `POST_NOTIFICATIONS` check behind `Build.VERSION.SDK_INT >= TIRAMISU`; on SDK < 33 uses `NotificationManagerCompat.areNotificationsEnabled()` so alerts aren't silently swallowed on Redmi 9A. Added `actions`, `usesChronometer`, and `whenEpochMs` DSL support.
+  - **Foreground service & partial wake lock (`ChatGenerationForegroundService.kt`, `AndroidManifest.xml`):** Added `WAKE_LOCK` permission, capped `PARTIAL_WAKE_LOCK` (30m timeout, 20m refresh) acquired only while `activeGenerations` is non-empty and guaranteed released on empty/timeout/destroy/error, 10s lifecycle-scoped ticker showing repo/branch, step, last tool, elapsed time (+ chronometer), and `ACTION_STOP` action button.
+  - **Outcome alerts (`AppEvent.kt`, `ChatService.kt`, `ChatNotificationManager.kt`):** Added `ChatGenerationEndOutcome` (`COMPLETED`, `FAILED`, `PAUSED`, `AWAITING_APPROVAL`) with per-conversation notification IDs. `ChatNotificationManager` preserves repo/step/tool/elapsed + Stop button in Live Update notifications.
+  - **Floating bubble & non-interrupting status Q&A (`AgentStatusResponder.kt`, `ChatFloatingWindows.kt`, `ChatFloatingContent.kt`, `AppModule.kt`):** Displays compact run snapshot card (repo, step, elapsed, tokens, recent actions, WIP badge), `"Status?"` quick chip, inline local Q&A answer bubble answering Hinglish/English queries like `"kahan tak pahuncha?"` directly from `SavedAgentRun` without interrupting the run, plus safe `SpeechRecognizer` Mic button (permission/availability guarded, destroyed on collapse/dispose).
+  - **Optional permission screen with MIUI Autostart (`BackgroundPermissionHelper.kt`, `SettingPreferencesNotificationPage.kt`, `GitHubHubPage.kt`):** Explains Notifications, Floating Bubble Overlay, Battery Optimisation, and MIUI Autostart (multi-intent safe fallback to App Info if missing). Explicitly states Accessibility is NOT required and Phone Use stays OFF by default (verified in `Phase4BackgroundTest`). Safe if any permission is denied.
+  - **Unit tests:** `Phase4BackgroundTest.kt`.
 
 ## Next
 
-- Wait for user review and Redmi 9A testing feedback on Phase 2 (PR #6) and Phase 3 (PR #7), or start Phase 4 (background & floating progress) when requested.
+- Push `upgrade/p4-background-floating-progress`, open PR #8 (base `upgrade/p3-agent-tools-autonomy`), and verify green GitHub Actions CI (do NOT merge any PR).
 
 ## Blockers / Notes
 
@@ -126,4 +133,5 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 - **Use atomic JSON files (`filesDir/github_staging`, `filesDir/agent_runs`)** instead of adding Room v37 so existing user databases stay migration-free and both stores are trivially JVM unit-testable.
 - **Keep `RetryPolicy.NETWORK` contract unchanged** (tested by `RetryTest`) and introduce `RetryPolicy.NETWORK_WITH_RATE_LIMIT` for agent runs.
 - **Store `approvalMode` inside encrypted `GitHubConfig`** (default `AUTO`) to avoid adding a new DataStore key.
-- **Bump `versionCode` to `3` for Phase 2 and `4` for Phase 3.**
+- **Reuse `OverlayWindow` + `ChatFloatingWindows` for Phase 4 bubble** (zero Accessibility required) and `CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID` for outcome alerts.
+- **Bump `versionCode` to `3` (Phase 2), `4` (Phase 3), and `5` (Phase 4).**

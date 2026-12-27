@@ -82,10 +82,14 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     val context = LocalContext.current
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var ignoringBatteryOptimizations by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var notifGranted by remember {
+        mutableStateOf(me.rerere.rikkahub.utils.BackgroundPermissionHelper.hasNotificationPermission(context))
+    }
     // 从系统设置页授权回来后刷新
     LifecycleResumeEffect(Unit) {
         canDrawOverlays = Settings.canDrawOverlays(context)
         ignoringBatteryOptimizations = isIgnoringBatteryOptimizations(context)
+        notifGranted = me.rerere.rikkahub.utils.BackgroundPermissionHelper.hasNotificationPermission(context)
         onPauseOrDispose {}
     }
 
@@ -206,6 +210,71 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         },
                         trailingContent = {
                             Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                        },
+                    )
+                }
+            }
+            item("background_agent_permissions") {
+                val isXiaomi = remember { me.rerere.rikkahub.utils.BackgroundPermissionHelper.isMiuiOrXiaomiDevice() }
+                var miuiNote by remember { mutableStateOf<String?>(null) }
+
+                CardGroup(title = { Text("Background Agent Permissions (Optional)") }) {
+                    item(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissionState.allPermissionsGranted) {
+                                permissionState.requestPermissions()
+                            } else {
+                                me.rerere.rikkahub.utils.BackgroundPermissionHelper.openNotificationSettings(context)
+                            }
+                        },
+                        headlineContent = { Text("Notifications (${if (notifGranted) "Granted" else "Not granted"})") },
+                        supportingContent = {
+                            Text("Shows live step/repo/elapsed progress with Stop button, plus finished, failed, and approval-needed alerts.")
+                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    )
+                    item(
+                        onClick = {
+                            me.rerere.rikkahub.utils.BackgroundPermissionHelper.openOverlayPermissionSettings(context)
+                        },
+                        headlineContent = { Text("Floating Bubble Overlay (${if (canDrawOverlays) "Granted" else "Not granted"})") },
+                        supportingContent = {
+                            Text("Optional small ring over other apps for quick status Q&A ('kahan tak pahuncha?'). Does NOT need Accessibility.")
+                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    )
+                    item(
+                        onClick = { openBatteryOptimizationSettings(context, ignoringBatteryOptimizations) },
+                        headlineContent = { Text("Battery Optimisation (${if (ignoringBatteryOptimizations) "Unrestricted" else "Optimized"})") },
+                        supportingContent = {
+                            Text("Prevents Android from killing long coding runs when screen turns off or you switch apps.")
+                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    )
+                    item(
+                        onClick = {
+                            val result = me.rerere.rikkahub.utils.BackgroundPermissionHelper.openMiuiAutostartSettings(context)
+                            miuiNote = result.message
+                        },
+                        headlineContent = { Text(if (isXiaomi) "MIUI Autostart (Recommended)" else "Autostart / Background Activity") },
+                        supportingContent = {
+                            Text(
+                                miuiNote
+                                    ?: "On Xiaomi / Redmi / MIUI, allow Autostart and set Battery Saver to 'No restrictions'. Falls back to App Info if missing."
+                            )
+                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    )
+                    item(
+                        headlineContent = { Text("Accessibility: Not required (Off by default)") },
+                        supportingContent = {
+                            Text("The floating bubble and background agent NEVER require Accessibility. Existing Phone Use accessibility stays OFF unless you enable it manually.")
+                        },
+                    )
+                    item(
+                        headlineContent = { Text("Safe if denied") },
+                        supportingContent = {
+                            Text("All permissions above are optional. RUAK AGENT continues working inside the app even if you deny any or all of them.")
                         },
                     )
                 }

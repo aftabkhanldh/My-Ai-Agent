@@ -999,15 +999,13 @@ class ChatService(
             } finally {
                 withContext(NonCancellable) {
                     session.processingStatus.value = null
-                    // 可能被取消了，或者意外结束，兜底保存
-                    val finished = session.finishGeneration()
-                    // 生成结束：取消 Live Update 通知，后台时发送完成通知
+                    // Always finalize session state and cancel ongoing live update notification first.
+                    session.finishGeneration()
                     appEventBus.emit(
                         AppEvent.ChatGenerationEnded(
                             conversationId = conversationId,
                             senderName = senderName,
-                            contentPreview = finished.currentMessages.lastOrNull()
-                                ?.toText()?.take(50)?.trim() ?: "",
+                            contentPreview = null,
                         )
                     )
                 }
@@ -1027,6 +1025,16 @@ class ChatService(
                             suggestSwitchModel = false,
                         )
                     }
+                    val preview = session.state.value.currentMessages.lastOrNull()
+                        ?.toText()?.take(120)?.trim()?.ifBlank { "Task completed." } ?: "Task completed."
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = preview,
+                            outcome = AppEvent.ChatGenerationEndOutcome.COMPLETED,
+                        )
+                    )
                 }
                 is AgentFinishReason.AwaitingApproval -> {
                     agentRunStore.update(cid) { existing ->
@@ -1038,17 +1046,37 @@ class ChatService(
                             suggestSwitchModel = false,
                         )
                     }
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = "Approve or deny the pending tool action to continue.",
+                            outcome = AppEvent.ChatGenerationEndOutcome.AWAITING_APPROVAL,
+                            detailTitle = "Approval needed",
+                        )
+                    )
                 }
                 is AgentFinishReason.Paused, AgentFinishReason.StepLimitReached -> {
+                    val pausedTitle = if (reason is AgentFinishReason.StepLimitReached) "Step limit reached" else "Run paused"
+                    val pausedBody = "Progress is saved — tap Resume to continue."
                     agentRunStore.update(cid) { existing ->
                         (existing ?: SavedAgentRun(conversationId = cid)).copy(
                             status = AgentRunStatus.PAUSED,
                             step = currentStep,
-                            lastErrorTitle = if (reason is AgentFinishReason.StepLimitReached) "Step limit reached" else "Run paused",
-                            lastErrorMessage = "Progress is saved — tap Resume to continue.",
+                            lastErrorTitle = pausedTitle,
+                            lastErrorMessage = pausedBody,
                             suggestSwitchModel = false,
                         )
                     }
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = pausedBody,
+                            outcome = AppEvent.ChatGenerationEndOutcome.PAUSED,
+                            detailTitle = pausedTitle,
+                        )
+                    )
                 }
                 is AgentFinishReason.ToolCallFailed -> {
                     val wip = triggerWipCheckpoint(session, turn.githubRepo, turn.githubBranch, turn.githubBaseBranch, "tool-call-failed")
@@ -1070,6 +1098,15 @@ class ChatService(
                         IllegalStateException(friendly),
                         conversationId,
                         title = "Tool call could not execute",
+                    )
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = friendly.take(160),
+                            outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                            detailTitle = "Tool call could not execute",
+                        )
                     )
                 }
             }
@@ -1104,17 +1141,23 @@ class ChatService(
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             throw e
         } catch (e: InvalidMcpServerNamesException) {
+            val message = context.getString(R.string.error_mcp_invalid_server_name, e.names.joinToString(", "))
             session.inbox.pause()
             addError(
-                error = IllegalStateException(
-                    context.getString(R.string.error_mcp_invalid_server_name, e.names.joinToString(", "))
-                ),
+                error = IllegalStateException(message),
                 conversationId = conversationId,
+            )
+            appEventBus.tryEmit(
+                AppEvent.ChatGenerationEnded(
+                    conversationId = conversationId,
+                    senderName = senderName,
+                    contentPreview = message,
+                    outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                    detailTitle = "MCP server error",
+                )
             )
             return TurnResult.Failed
         } catch (e: Exception) {
-            // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
-            appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
             val classified = ProviderErrorClassifier.classify(e)
             e.printStackTrace()
@@ -1123,25 +1166,37 @@ class ChatService(
                 conversationId,
                 title = classified.userTitle,
             )
+            appEventBus.tryEmit(
+                AppEvent.ChatGenerationEnded(
+                    conversationId = conversationId,
+                    senderName = senderName,
+                    contentPreview = classified.userMessage.take(160),
+                    outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                    detailTitle = classified.userTitle,
+                )
+            )
             Logging.log(TAG, "runTurn: $e")
             Logging.log(TAG, e.stackTraceToString())
             return TurnResult.Failed
         } catch (e: OutOfMemoryError) {
-            // 组装请求体时一次性分配上百 MB（多张大图的 base64）会 OOM。它不是 Exception，
-            // 不接住就只会落到 AppScope 打日志，界面看不到任何错误 (#2365)。
-            // 抛出后那块大分配已随栈展开释放，可以继续运行
-            appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            val message = "Out of memory while building the request. The conversation likely contains too many " +
+                "or too large images; remove some of them or start a new conversation."
             session.inbox.pause()
             Log.e(TAG, "runTurn: out of memory", e)
             Logging.log(TAG, "runTurn: $e")
             addError(
-                IllegalStateException(
-                    "Out of memory while building the request. The conversation likely contains too many " +
-                        "or too large images; remove some of them or start a new conversation.",
-                    e
-                ),
+                IllegalStateException(message, e),
                 conversationId,
                 title = context.getString(R.string.error_title_generation)
+            )
+            appEventBus.tryEmit(
+                AppEvent.ChatGenerationEnded(
+                    conversationId = conversationId,
+                    senderName = senderName,
+                    contentPreview = message,
+                    outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                    detailTitle = context.getString(R.string.error_title_generation),
+                )
             )
             return TurnResult.Failed
         }

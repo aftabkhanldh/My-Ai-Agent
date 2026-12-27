@@ -341,6 +341,12 @@ fun GitHubHubPage() {
                                 supportingContent = { Text("Inspect workflow runs, failed jobs, and redacted logs") },
                             )
                             item(
+                                onClick = { navController.navigate(Screen.SettingPreferencesNotification) },
+                                leadingContent = { CardGroupIcon(HugeIcons.Settings03) },
+                                headlineContent = { Text("Background & Floating Permissions") },
+                                supportingContent = { Text("Notifications, floating status bubble, battery optimisation & MIUI Autostart") },
+                            )
+                            item(
                                 onClick = { context.openUrl("https://github.com/$activeRepo") },
                                 leadingContent = { CardGroupIcon(HugeIcons.Github) },
                                 headlineContent = { Text("Open Repository on GitHub") },

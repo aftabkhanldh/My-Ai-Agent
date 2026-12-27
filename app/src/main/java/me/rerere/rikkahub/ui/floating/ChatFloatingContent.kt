@@ -71,12 +71,16 @@ import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Fullscreen
+import androidx.compose.material3.AssistChip
+import me.rerere.hugeicons.stroke.Mic01
 import me.rerere.hugeicons.stroke.Remove01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Stop
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.agent.AgentStatusResponder
+import me.rerere.rikkahub.data.agent.SavedAgentRun
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
@@ -116,6 +120,8 @@ data class FloatingChatUiState(
     val queuePaused: Boolean,
     /** 这一轮出现的错误 */
     val error: ChatError?,
+    /** Saved agent run snapshot for step, actions, tokens, and non-interrupting status Q&A */
+    val agentRun: SavedAgentRun? = null,
 ) {
     val failed: Boolean get() = !generating && error != null
 }
@@ -213,6 +219,11 @@ fun ChatFloatingPanel(
     onStop: () -> Unit,
     onSend: (String) -> Unit,
     onResumeQueue: () -> Unit,
+    localStatusAnswer: String? = null,
+    micListening: Boolean = false,
+    onAskStatusQuick: () -> Unit = {},
+    onMicClick: () -> Unit = {},
+    onClearStatusAnswer: () -> Unit = {},
 ) {
     // 窗口和屏幕一样宽，大屏上限制宽度并居中
     Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight), contentAlignment = Alignment.TopCenter) {
@@ -227,7 +238,7 @@ fun ChatFloatingPanel(
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 PanelHeader(
                     state = state,
@@ -235,6 +246,12 @@ fun ChatFloatingPanel(
                     onCollapse = onCollapse,
                     onDismiss = onDismiss,
                 )
+                state.agentRun?.let { run ->
+                    AgentRunSnapshotCard(run = run, onAskStatusQuick = onAskStatusQuick)
+                }
+                if (!localStatusAnswer.isNullOrBlank()) {
+                    LocalStatusAnswerCard(answer = localStatusAnswer, onDismiss = onClearStatusAnswer)
+                }
                 // 多个审批、横屏或大字体时放不下，中间这段滚动，标题和输入栏始终可见
                 if (state.preview.isNotEmpty() || state.pendingTools.isNotEmpty() || state.queuedCount > 0) {
                     Column(
@@ -265,9 +282,102 @@ fun ChatFloatingPanel(
                 ReplyBar(
                     conversationId = state.conversationId,
                     generating = state.generating,
+                    micListening = micListening,
                     onSend = onSend,
                     onStop = onStop,
+                    onMicClick = onMicClick,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentRunSnapshotCard(
+    run: SavedAgentRun,
+    onAskStatusQuick: () -> Unit,
+) {
+    val elapsed = if (run.startedAtEpochMs > 0L) AgentStatusResponder.formatElapsed(run.startedAtEpochMs) else null
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val repoText = run.repoFullName?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Agent Run"
+                Text(
+                    text = "$repoText · Step ${run.step}",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                AssistChip(
+                    onClick = onAskStatusQuick,
+                    label = { Text("Status?", style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+            val metaParts = buildList {
+                elapsed?.let { add(it) }
+                if (run.totalTokensUsed > 0L) add("${run.totalTokensUsed} tok")
+                run.lastToolName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                run.wipBranch?.takeIf { it.isNotBlank() }?.let { add("WIP saved") }
+            }
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (run.recentActions.isNotEmpty()) {
+                Text(
+                    text = run.recentActions.takeLast(3).joinToString(" → "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalStatusAnswerCard(
+    answer: String,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = answer,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                Icon(HugeIcons.Cancel01, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -432,8 +542,10 @@ private fun QueueRow(count: Int, paused: Boolean, onResume: () -> Unit) {
 private fun ReplyBar(
     conversationId: Uuid,
     generating: Boolean,
+    micListening: Boolean = false,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
+    onMicClick: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     var text by rememberSaveable(conversationId) { mutableStateOf("") }
@@ -454,12 +566,10 @@ private fun ReplyBar(
             value = text,
             onValueChange = { text = it },
             modifier = Modifier.weight(1f),
-            // 生成中发送的消息会排队，等这一轮结束后再发
             placeholder = {
                 Text(
-                    stringResource(
-                        if (generating) R.string.floating_chat_reply_queued_placeholder else R.string.floating_chat_reply_placeholder
-                    )
+                    if (generating) "Ask 'kahan tak pahuncha?' or queue msg"
+                    else stringResource(R.string.floating_chat_reply_placeholder)
                 )
             },
             maxLines = 4,
@@ -472,6 +582,13 @@ private fun ReplyBar(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { send() }),
         )
+        FilledTonalIconButton(onClick = onMicClick) {
+            Icon(
+                HugeIcons.Mic01,
+                contentDescription = if (micListening) "Listening..." else "Ask status by voice",
+                tint = if (micListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
         if (generating) {
             FilledTonalIconButton(onClick = onStop) {
                 Icon(HugeIcons.Stop, contentDescription = stringResource(R.string.stop))
