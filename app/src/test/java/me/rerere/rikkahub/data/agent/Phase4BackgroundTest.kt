@@ -14,8 +14,8 @@ class Phase4BackgroundTest {
         assertEquals("0s", AgentStatusResponder.formatElapsed(0L, 10_000L))
         assertEquals("0s", AgentStatusResponder.formatElapsed(10_000L, 9_000L))
         assertEquals("45s", AgentStatusResponder.formatElapsed(1_000L, 46_000L))
-        assertEquals("2m 05s", AgentStatusResponder.formatElapsed(0L, 125_000L))
-        assertEquals("1h 04m", AgentStatusResponder.formatElapsed(0L, 3_840_000L))
+        assertEquals("2m 05s", AgentStatusResponder.formatElapsed(1_000L, 126_000L))
+        assertEquals("1h 04m", AgentStatusResponder.formatElapsed(1_000L, 3_841_000L))
     }
 
     @Test
