@@ -47,7 +47,7 @@ Checked against `feature/ruak-branding-assets` (contains `master` commit `990cc6
 - [x] **Phase 1:** Single `armeabi-v7a` APK only, strict verifier & CI/release workflows, run CI on `upgrade/**`, stable signing hook for both release & debug builds, bump `versionCode` to `2` (`upgrade/p1-single-armv7-apk`, PR #5).
 - [x] **Phase 2:** Never lose work — persist staged edits + conflict detection, `ruak-wip/<conversation>` checkpoint commits, persist agent run with Resume & idempotency, diagnose & normalize malformed tool calls + retry + tests, friendly provider error recovery + context compaction + fallback models, usage/cost meter with 80%/90% warnings (`upgrade/p2-never-lose-work`, PR #6).
 - [x] **Phase 3:** Agent tools & autonomy — audit existing tools, add missing GitHub/workflow/issue/release/plan/checkpoint tools, Godot AR11 headless import workflow template, Ask/Auto approval mode with always-confirm protected actions, PAT permission guidance & prompt-injection hardening (`upgrade/p3-agent-tools-autonomy`, PR #7).
-- [ ] **Phase 4:** Background & floating progress — extend `ChatGenerationForegroundService` + partial wake lock + notifications, optional `SYSTEM_ALERT_WINDOW` floating status bubble with Q&A from saved run state, permission screen incl. MIUI Autostart fallback (no Accessibility required).
+- [x] **Phase 4:** Background & floating progress — extend `ChatGenerationForegroundService` + partial wake lock + notifications, optional `SYSTEM_ALERT_WINDOW` floating status bubble with Q&A from saved run state, permission screen incl. MIUI Autostart fallback (no Accessibility required) (`upgrade/p4-background-floating-progress`, PR #8).
 - [ ] **Phase 5:** Startup — measure cold start, SDK 30 first-frame branded `windowBackground`, move heavy init off main thread/first frame, ~3 s branded cold-start splash with real progress bar & percent (warm start immediate).
 - [ ] **Phase 6:** Antigravity tab & in-app browser — diagnose blank WebView, fix popups/file chooser/downloads/desktop toggle/PTR/error+retry/memory release, add safe normal browser (max 3 tabs, history, clear data), honest Google OAuth messaging + open official app/Play Store.
 - [ ] **Phase 7:** Branding, defaults, Developer section — single `RUAK AGENT` default assistant with `ruak_logo.png` + safe migration, default user `Aftab Khan` with `aftab_profile.png`, About/launcher/notification icons (single-color silhouette), Developer page with animated photo frame & links.
@@ -107,20 +107,27 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
     - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.75 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
     - Uploaded artifact: `debug-apk-armeabi-v7a` (id `17981962337`, 59,614,433 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52123902049`.
 
-## In Progress
-
-- **Phase 4 (`upgrade/p4-background-floating-progress`, branched from `upgrade/p3-agent-tools-autonomy` at `5c2f7fd`, `versionCode = 5`):**
+- **Phase 4 implementation (`upgrade/p4-background-floating-progress`, branched from `upgrade/p3-agent-tools-autonomy` at `5c2f7fd`, `versionCode = 5`, green commit `ab88247`):**
   - **Existing components reused:** `ChatGenerationForegroundService`, `ChatNotificationManager`, `ChatFloatingTracker`, `ChatFloatingWindows`, `ChatFloatingContent`, `OverlayWindow` (no Accessibility needed), `SettingPreferencesNotificationPage`, and `AgentRunStore`.
   - **Android 11 (SDK 30) notification fix (`NotificationUtil.kt`):** Guarded `POST_NOTIFICATIONS` check behind `Build.VERSION.SDK_INT >= TIRAMISU`; on SDK < 33 uses `NotificationManagerCompat.areNotificationsEnabled()` so alerts aren't silently swallowed on Redmi 9A. Added `actions`, `usesChronometer`, and `whenEpochMs` DSL support.
   - **Foreground service & partial wake lock (`ChatGenerationForegroundService.kt`, `AndroidManifest.xml`):** Added `WAKE_LOCK` permission, capped `PARTIAL_WAKE_LOCK` (30m timeout, 20m refresh) acquired only while `activeGenerations` is non-empty and guaranteed released on empty/timeout/destroy/error, 10s lifecycle-scoped ticker showing repo/branch, step, last tool, elapsed time (+ chronometer), and `ACTION_STOP` action button.
   - **Outcome alerts (`AppEvent.kt`, `ChatService.kt`, `ChatNotificationManager.kt`):** Added `ChatGenerationEndOutcome` (`COMPLETED`, `FAILED`, `PAUSED`, `AWAITING_APPROVAL`) with per-conversation notification IDs. `ChatNotificationManager` preserves repo/step/tool/elapsed + Stop button in Live Update notifications.
   - **Floating bubble & non-interrupting status Q&A (`AgentStatusResponder.kt`, `ChatFloatingWindows.kt`, `ChatFloatingContent.kt`, `AppModule.kt`):** Displays compact run snapshot card (repo, step, elapsed, tokens, recent actions, WIP badge), `"Status?"` quick chip, inline local Q&A answer bubble answering Hinglish/English queries like `"kahan tak pahuncha?"` directly from `SavedAgentRun` without interrupting the run, plus safe `SpeechRecognizer` Mic button (permission/availability guarded, destroyed on collapse/dispose).
   - **Optional permission screen with MIUI Autostart (`BackgroundPermissionHelper.kt`, `SettingPreferencesNotificationPage.kt`, `GitHubHubPage.kt`):** Explains Notifications, Floating Bubble Overlay, Battery Optimisation, and MIUI Autostart (multi-intent safe fallback to App Info if missing). Explicitly states Accessibility is NOT required and Phone Use stays OFF by default (verified in `Phase4BackgroundTest`). Safe if any permission is denied.
-  - **Unit tests:** `Phase4BackgroundTest.kt`.
+  - **Unit tests:** `Phase4BackgroundTest.kt` (fixed start timestamps `1_000L` in `ab88247`).
+  - **Phase 4 GitHub Actions CI GREEN (PR #8: `https://github.com/aftabkhanldh/My-Ai-Agent/pull/8`, commit `ab88247`):**
+    - `push` run `52130849237`: **SUCCESS** (`web-app` 36s, `Android` 7m34s).
+    - `pull_request` run `52130854213`: **SUCCESS** (`web-app` 30s, `Android` 6m46s).
+    - Single APK verified: `app-github-armeabi-v7a-debug.apk` (**58.79 MB**), **11 valid ELF32 ARM (`EM_ARM`) libraries**, **no other ABIs**, all 5 core libs present.
+    - Uploaded artifact (`push`): `debug-apk-armeabi-v7a` (id `17985215775`, 59,651,575 bytes zipped, 14-day retention) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52130849237`.
+
+## In Progress
+
+- None. PR #5 (Phase 1), PR #6 (Phase 2), PR #7 (Phase 3), and PR #8 (Phase 4) are all **GREEN** and awaiting user review / `"merge karo"`.
 
 ## Next
 
-- Push `upgrade/p4-background-floating-progress`, open PR #8 (base `upgrade/p3-agent-tools-autonomy`), and verify green GitHub Actions CI (do NOT merge any PR).
+- Wait for user review / Redmi 9A testing feedback, or start Phase 5 (Startup & ~3s cold-start splash on SDK 30) when requested.
 
 ## Blockers / Notes
 
