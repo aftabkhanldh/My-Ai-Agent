@@ -1,6 +1,6 @@
 # UPGRADE_PROGRESS.md — RUAK AGENT
 
-Last updated: 2026-12-27 (branch `upgrade/p4-background-floating-progress`)
+Last updated: 2026-12-27 (branch `upgrade/p5-fast-startup-splash`)
 Master prompt: `RUAK_Antigravity_Master_Prompt.md` (old `RUAK_AGENT_UPGRADE_PROMPT.md` ignored per instructions).
 Target device: Xiaomi Redmi 9A (M2006C3LI), Android 11 / SDK 30, 32-bit `armeabi-v7a`, ~2 GB RAM, MIUI.
 
@@ -123,17 +123,22 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 
 ## In Progress
 
-- None. PR #5 (Phase 1), PR #6 (Phase 2), PR #7 (Phase 3), and PR #8 (Phase 4) are all **GREEN** and awaiting user review / `"merge karo"`.
+- **Phase 5 (`upgrade/p5-fast-startup-splash`, branched from `upgrade/p4-background-floating-progress` at `0fb029c`, `versionCode = 6`):**
+  - **Cold-start measurement & audit:** Physical Redmi 9A `am start -W` cold-start timing is `NOT MEASURED` (no device connected in VM). Static audit found: (1) plain `#FF090C11` `windowBackground` in `values/themes.xml` & `values-night/themes.xml` (SDK 30 ignores `values-v31`); (2) unconditional `runBlocking(Dispatchers.IO)` in `RikkaHubApp.onCreate` for `BackupManager.applyPendingRestore`; (3) `AppScope` uses `Dispatchers.Main`, running `incrementLaunchCount`, `updateModelsDev`, and `startWebServerIfEnabled` on main thread; (4) all 12 maintenance/cleanup/network jobs fired at `t=0ms` competing with Room/DataStore/Compose; (5) synchronous `simple_dict` recursive deletion in `AppDatabaseFactory.onOpen`; (6) fixed `1150ms` indeterminate splash with no progress/percent and no warm-start skip.
+  - **First-frame branded launch window (SDK 30+):** Added `res/drawable/ruak_splash_window.xml` (`<layer-list>` `#FF090C11` + centered `720x1280` `ruak_splash_art.webp`, 88 KB) and wired it into `values/themes.xml`, `values-night/themes.xml`, and `values-v31/themes.xml`. Cleared to solid `#FF090C11` after splash / on warm start to avoid overdraw.
+  - **Off-main-thread init & deferral (`RikkaHubApp.kt`, `BackupManager.kt`, `AppDatabaseFactory.kt`):** Added `BackupManager.hasPendingRestore()` guard, warmed `SettingsStore` and `AppDatabase` on `Dispatchers.IO`, fixed `AppScope` disk/network jobs to explicitly use `Dispatchers.IO`, deferred 13 non-critical maintenance tasks until `3.2s` after cold start, and offloaded `simple_dict` deletion to a `MIN_PRIORITY` background thread.
+  - **~3 s real-progress cold-start splash & telemetry (`StartupCoordinator.kt`, `RuakSplashOverlay.kt`, `RouteActivity.kt`):** Tracks `RuakStartup` milestones (`appCreate`, `firstFrame`, `SETTINGS`, `DATABASE`, `splashDone`), renders determinate cyan→gold progress bar + live status label + exact percent (`0%–100%`), holds open past `3s` / `6s` soft cap **only** while `DatabaseMigrationTracker.state is Migrating`, and skips delay completely on warm starts (`savedInstanceState != null` or already shown in process).
+  - **Unit tests:** `StartupCoordinatorTest.kt`.
 
 ## Next
 
-- Wait for user review / Redmi 9A testing feedback, or start Phase 5 (Startup & ~3s cold-start splash on SDK 30) when requested.
+- Push `upgrade/p5-fast-startup-splash`, open PR #9 (base `upgrade/p4-background-floating-progress`), and verify green GitHub Actions CI (do NOT merge any PR).
 
 ## Blockers / Notes
 
 - **Local VM Gradle offline:** Plugin resolution from `build-logic` is blocked in this VM, so compilation/unit tests/APK builds are verified on GitHub Actions CI.
 - **Signing secrets not yet configured in GitHub:** `gh secret list` is empty. Remind Aftab to run **Data Backup** before any reinstall or switch between `com.aftabkhanldh.aicoder.debug` and release `com.aftabkhanldh.aicoder`.
-- **Device testing:** Cannot test on physical Xiaomi Redmi 9A from VM; device checks will be marked `NOT TESTED` with a Hinglish test checklist.
+- **Device testing:** Cannot test on physical Xiaomi Redmi 9A from VM; device checks (incl. `am start -W` & `adb logcat -s RuakStartup`) will be marked `NOT TESTED` with a Hinglish test checklist.
 
 ## Decisions
 
@@ -141,4 +146,4 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 - **Keep `RetryPolicy.NETWORK` contract unchanged** (tested by `RetryTest`) and introduce `RetryPolicy.NETWORK_WITH_RATE_LIMIT` for agent runs.
 - **Store `approvalMode` inside encrypted `GitHubConfig`** (default `AUTO`) to avoid adding a new DataStore key.
 - **Reuse `OverlayWindow` + `ChatFloatingWindows` for Phase 4 bubble** (zero Accessibility required) and `CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID` for outcome alerts.
-- **Bump `versionCode` to `3` (Phase 2), `4` (Phase 3), and `5` (Phase 4).**
+- **Bump `versionCode` to `3` (Phase 2), `4` (Phase 3), `5` (Phase 4), and `6` (Phase 5).**

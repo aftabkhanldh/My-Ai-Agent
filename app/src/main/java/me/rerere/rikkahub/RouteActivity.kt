@@ -218,6 +218,12 @@ class RouteActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleIntent(intent)
         }
+        window.decorView.post {
+            me.rerere.rikkahub.startup.StartupCoordinator.markFirstFrameRendered()
+        }
+        if (savedInstanceState != null || !me.rerere.rikkahub.startup.StartupCoordinator.shouldShowColdSplash()) {
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF090C11.toInt()))
+        }
         setContent {
             RikkahubTheme {
                 setSingletonImageLoaderFactory { context ->
@@ -239,7 +245,7 @@ class RouteActivity : ComponentActivity() {
                         }
                         .build()
                 }
-                AppRoutes()
+                AppRoutes(skipColdSplash = savedInstanceState != null)
             }
         }
     }
@@ -309,7 +315,7 @@ class RouteActivity : ComponentActivity() {
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
-    fun AppRoutes() {
+    fun AppRoutes(skipColdSplash: Boolean = false) {
         val toastState = rememberToasterState()
         val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
         val tts = rememberCustomTtsState()
@@ -379,13 +385,40 @@ class RouteActivity : ComponentActivity() {
                 }
                 val showBottomBar = activeRuakTab != null && !imeVisible
 
-                var showSplash by remember { mutableStateOf(true) }
+                var showSplash by remember {
+                    mutableStateOf(!skipColdSplash && me.rerere.rikkahub.startup.StartupCoordinator.shouldShowColdSplash())
+                }
+                var splashSnapshot by remember {
+                    mutableStateOf(
+                        me.rerere.rikkahub.startup.StartupSnapshot(
+                            progress = 0.05f,
+                            percent = 5,
+                            statusText = "Starting RUAK AGENT…",
+                        )
+                    )
+                }
                 LaunchedEffect(Unit) {
-                    delay(1150L)
-                    while (DatabaseMigrationTracker.state.value is MigrationState.Migrating) {
-                        delay(150L)
+                    if (!showSplash) return@LaunchedEffect
+                    var prevProgress = splashSnapshot.progress
+                    while (true) {
+                        val migState = DatabaseMigrationTracker.state.value
+                        val migratingLabel = (migState as? MigrationState.Migrating)?.let {
+                            "Upgrading database (v${it.from} → v${it.to})…"
+                        }
+                        val next = me.rerere.rikkahub.startup.StartupProgressCalculator.compute(
+                            completedStages = me.rerere.rikkahub.startup.StartupCoordinator.completedStagesFlow.value,
+                            elapsedMs = me.rerere.rikkahub.startup.StartupCoordinator.elapsedSinceAppStart(),
+                            migratingLabel = migratingLabel,
+                            previousProgress = prevProgress,
+                        )
+                        prevProgress = next.progress
+                        splashSnapshot = next
+                        if (next.shouldFinish) break
+                        delay(60L)
                     }
+                    me.rerere.rikkahub.startup.StartupCoordinator.markColdSplashCompleted()
                     showSplash = false
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF090C11.toInt()))
                 }
 
                 var everOpenedAntigravity by remember { mutableStateOf(false) }
@@ -806,7 +839,11 @@ class RouteActivity : ComponentActivity() {
                     exit = fadeOut(tween(380)),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    RuakSplashOverlay()
+                    RuakSplashOverlay(
+                        progress = splashSnapshot.progress,
+                        percent = splashSnapshot.percent,
+                        statusText = splashSnapshot.statusText,
+                    )
                 }
                 }
             }
