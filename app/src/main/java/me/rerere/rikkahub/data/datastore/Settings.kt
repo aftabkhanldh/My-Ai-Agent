@@ -198,6 +198,8 @@ data class DisplaySetting(
     val ttsOnlyReadOutsideBrackets: Boolean = false,
     val autoPlayTTSAfterGeneration: Boolean = false,
     val voiceModeListenWhileReplying: Boolean = true,
+    val voiceAutoSend: Boolean = false,
+    val voiceLanguageTag: String = "en-IN",
     val pasteLongTextAsFile: Boolean = false,
     val pasteLongTextThreshold: Int = 1000,
     val sendOnEnter: Boolean = false,

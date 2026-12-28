@@ -175,4 +175,14 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 - Default user profile set to `Aftab Khan` + `ruak://drawable/aftab_profile` (only when blank / `Avatar.Dummy`).
 - Updated `SettingAboutPage` (RUAK logo, `RUAK AGENT`, GNU AGPL-3.0 forked from RikkaHub, Developer row) and added `SettingPage` → `Developer` → `DeveloperPage` (animated rotating gradient ring + soft glow around `aftab_profile`, Instagram `@aftab.khan.in`, GitHub `@aftabkhanldh`, The Aftab Archive + hiring note, Portfolio site).
 - Updated `SettingsStoreTest.kt` for single default assistant (added custom second assistant to preserve coverage) and added `Phase7BrandingMigrationTest.kt`.
+- **CI GREEN:** `pull_request` `52142881704` (web 31s, Android 6m37s), `push` `52142876637` (web 23s, Android 6m51s), artifact `17989652960` (`debug-apk-armeabi-v7a`, `59906004` bytes zipped).
+
+### Phase 8 — Voice (`upgrade/p8-voice-handsfree`, `versionCode = 9`)
+- Added `<action android:name="android.speech.RecognitionService" />` to `AndroidManifest.xml` `<queries>` (required for Android 11 / SDK 30 `SpeechRecognizer` package visibility).
+- Added zero-setup `AndroidSpeechRecognizerController` (`en-IN` / `hi-IN` Hinglish, live partial transcripts, turn completion) and automatic fallback in `ASR.kt` & `VoiceMode.kt` when no cloud ASR provider is configured.
+- Upgraded `SystemTTSProvider` to prefer installed `en-IN` / `hi-IN` Google voice (with safe fallback to `Locale.getDefault()`).
+- Added pure JVM `VoiceHelpers.kt` (`SpeechTextSanitizer` stripping fenced code, inline code, diffs, and URLs in `TTS.kt`; `VoiceCommandParser` supporting `"status batao"`, `"roko"`, `"resume karo"` and **explicitly blocking** approvals/merge/yes/ha/confirm/destructive phrases; `VoiceLocaleSelector`).
+- Enabled barge-in (`tts.stop()` on mic tap / voice mode start), editable live dictation with optional `voiceAutoSend` (default OFF in `DisplaySetting`), hands-free voice mode for all model providers, and `RuakVoiceSetupCard` in `SettingSpeechPage` (with `ACTION_INSTALL_TTS_DATA` button).
+- Added `VoiceHelpersTest.kt`.
+
 

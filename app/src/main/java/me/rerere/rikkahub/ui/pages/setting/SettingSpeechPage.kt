@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.datastore.DEFAULT_SYSTEM_TTS_ID
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
@@ -67,6 +68,7 @@ import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
+import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.pages.setting.components.ASRProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderEditSheet
@@ -255,6 +257,12 @@ private fun TTSProviderList(
                 )
             }
         }
+        item(key = "ruak_voice_setup_card") {
+            RuakVoiceSetupCard(
+                settings = settings,
+                onUpdateSettings = onUpdateSettings,
+            )
+        }
     }
 
     RikkaConfirmDialog(
@@ -327,6 +335,12 @@ private fun ASRProviderList(
                     }
                 )
             }
+        }
+        item(key = "ruak_voice_setup_card_asr") {
+            RuakVoiceSetupCard(
+                settings = settings,
+                onUpdateSettings = onUpdateSettings,
+            )
         }
     }
 
@@ -585,3 +599,73 @@ private fun TTSTestButton() {
         )
     }
 }
+
+@Composable
+private fun RuakVoiceSetupCard(
+    settings: Settings,
+    onUpdateSettings: ((Settings) -> Settings) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val display = settings.displaySetting
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CardGroup(
+            title = { Text("RUAK Voice (No Setup Needed)") },
+        ) {
+            switchItem(
+                checked = display.autoPlayTTSAfterGeneration,
+                onCheckedChange = { checked ->
+                    onUpdateSettings { it.copy(displaySetting = it.displaySetting.copy(autoPlayTTSAfterGeneration = checked)) }
+                },
+                headlineContent = { Text("Auto-speak replies") },
+                supportingContent = { Text("Skips code blocks, diffs, and URLs automatically.") },
+            )
+            switchItem(
+                checked = display.voiceAutoSend,
+                onCheckedChange = { checked ->
+                    onUpdateSettings { it.copy(displaySetting = it.displaySetting.copy(voiceAutoSend = checked)) }
+                },
+                headlineContent = { Text("Auto-send after mic stops") },
+                supportingContent = { Text("Off by default so you can edit live text before sending.") },
+            )
+            item(
+                onClick = {
+                    val nextLang = if (display.voiceLanguageTag == "hi-IN") "en-IN" else "hi-IN"
+                    onUpdateSettings { it.copy(displaySetting = it.displaySetting.copy(voiceLanguageTag = nextLang)) }
+                },
+                headlineContent = { Text("Speech language (Hinglish)") },
+                supportingContent = {
+                    Text(
+                        if (display.voiceLanguageTag == "hi-IN") "hi-IN (Hindi / Hinglish) — tap to switch to en-IN"
+                        else "en-IN (Indian English / Hinglish) — tap to switch to hi-IN"
+                    )
+                },
+            )
+            item(
+                onClick = {
+                    val launched = runCatching {
+                        val intent = android.content.Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }.isSuccess
+                    if (!launched) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Open Settings → Speech / Google TTS to install en-IN or hi-IN voice data.",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
+                headlineContent = { Text("Install Google voice data") },
+                supportingContent = {
+                    Text("Recommended: en-IN / hi-IN offline voice. Voice commands: \"status batao\", \"roko\", \"resume karo\". Voice never approves protected actions.")
+                },
+            )
+        }
+    }
+}
+

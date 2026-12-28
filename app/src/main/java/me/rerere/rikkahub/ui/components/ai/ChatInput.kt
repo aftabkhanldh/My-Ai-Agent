@@ -180,6 +180,7 @@ fun ChatInput(
     }
 
     val asr = LocalASRState.current
+    val tts = me.rerere.rikkahub.ui.context.LocalTTSState.current
     val asrState by asr.state.collectAsState()
     val hapticFeedback = LocalHapticFeedback.current
     val soundEffectPlayer: SoundEffectPlayer = koinInject()
@@ -189,6 +190,22 @@ fun ChatInput(
     val asrPermission = rememberPermissionState(PermissionRecordAudio)
     PermissionManager(permissionState = asrPermission)
     var asrBaseText by remember { mutableStateOf("") }
+    var lastAutoSentItemId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(asrState.voiceTurn.itemId, asrState.voiceTurn.isComplete) {
+        val turn = asrState.voiceTurn
+        if (
+            settings.displaySetting.voiceAutoSend &&
+            turn.isComplete &&
+            !turn.itemId.isNullOrBlank() &&
+            turn.itemId != lastAutoSentItemId &&
+            !turn.finalText.isNullOrBlank() &&
+            !state.isEditing() &&
+            !loading
+        ) {
+            lastAutoSentItemId = turn.itemId
+            sendMessage()
+        }
+    }
     LaunchedEffect(asrState.status) {
         when (asrState.status) {
             ASRStatus.Listening -> {
@@ -340,6 +357,7 @@ fun ChatInput(
                                     when (asrState.status) {
                                         ASRStatus.Listening -> asr.stop()
                                         ASRStatus.Idle, ASRStatus.Error -> {
+                                            tts.stop()
                                             if (!asrPermission.allRequiredPermissionsGranted) {
                                                 asrPermission.requestPermissions()
                                             } else {

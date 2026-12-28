@@ -143,8 +143,11 @@ private class CustomTtsStateImpl(
     }
 
     override fun speak(text: String, flushCalled: Boolean) {
-        val processed = text.stripMarkdown()
-        controller.speak(processed, flushCalled)
+        val sanitized = me.rerere.rikkahub.voice.SpeechTextSanitizer.stripForSpeech(text)
+        val processed = sanitized.stripMarkdown()
+        if (processed.isNotBlank()) {
+            controller.speak(processed, flushCalled)
+        }
     }
 
     override fun stop() {
