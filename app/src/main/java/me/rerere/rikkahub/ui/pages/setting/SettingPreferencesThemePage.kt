@@ -80,6 +80,61 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
                     )
                 }
             }
+            item {
+                val display = settings.displaySetting
+                val currentStyle = me.rerere.rikkahub.ui.theme.LiveAnimeStyle.fromKey(display.liveAnimeStyle)
+                val currentQuality = me.rerere.rikkahub.ui.theme.LiveAnimeQuality.fromKey(display.liveAnimeQuality)
+                CardGroup(title = { Text("Live Anime Engine") }) {
+                    switchItem(
+                        checked = display.liveAnimeEnabled,
+                        onCheckedChange = { enabled ->
+                            vm.updateSettings { latest ->
+                                latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeEnabled = enabled))
+                            }
+                        },
+                        headlineContent = { Text("Live Anime Engine") },
+                        supportingContent = {
+                            Text("Optional neon Canvas UI layered over your theme. Off restores the exact default UI.")
+                        },
+                    )
+                    if (display.liveAnimeEnabled) {
+                        item(
+                            onClick = {
+                                val entries = me.rerere.rikkahub.ui.theme.LiveAnimeStyle.entries
+                                val next = entries[(entries.indexOf(currentStyle) + 1) % entries.size]
+                                vm.updateSettings { latest ->
+                                    latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeStyle = next.key))
+                                }
+                            },
+                            headlineContent = { Text("Background style") },
+                            supportingContent = { Text("${currentStyle.label} — ${currentStyle.description} (tap to cycle)") },
+                        )
+                        item(
+                            onClick = {
+                                val entries = me.rerere.rikkahub.ui.theme.LiveAnimeQuality.entries
+                                val next = entries[(entries.indexOf(currentQuality) + 1) % entries.size]
+                                vm.updateSettings { latest ->
+                                    latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeQuality = next.key))
+                                }
+                            },
+                            headlineContent = { Text("Quality & frame cap") },
+                            supportingContent = {
+                                Text("${currentQuality.label} · pauses off-screen, honors battery saver & reduced motion (tap to cycle)")
+                            },
+                        )
+                        switchItem(
+                            checked = display.liveAnimeAnimatedBorder,
+                            onCheckedChange = { enabled ->
+                                vm.updateSettings { latest ->
+                                    latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeAnimatedBorder = enabled))
+                                }
+                            },
+                            headlineContent = { Text("Animated neon borders") },
+                            supportingContent = { Text("Subtle glowing border around active navigation and cards.") },
+                        )
+                    }
+                }
+            }
         }
     }
 }

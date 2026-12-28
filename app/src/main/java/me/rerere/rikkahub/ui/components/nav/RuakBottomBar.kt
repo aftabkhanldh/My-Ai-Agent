@@ -40,6 +40,9 @@ import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Settings03
+import me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig
+import me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled
+import me.rerere.rikkahub.ui.theme.liveAnimeBorder
 
 enum class RuakTab(
     val label: String,
@@ -58,15 +61,25 @@ fun RuakBottomBar(
     onSelect: (RuakTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val liveAnimeEnabled = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    val liveAnimeConfig = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (liveAnimeEnabled) {
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
         tonalElevation = 0.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column {
             HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                thickness = if (liveAnimeEnabled) 1.dp else 0.5.dp,
+                color = if (liveAnimeEnabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                },
             )
             Row(
                 modifier = Modifier
@@ -98,7 +111,7 @@ fun RuakBottomBar(
                         label = "nav_fg_${tab.name}",
                     )
                     val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.06f else 1f,
+                        targetValue = if (selected) (if (liveAnimeEnabled) 1.12f else 1.06f) else 1f,
                         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                         label = "nav_scale_${tab.name}",
                     )
@@ -121,6 +134,11 @@ fun RuakBottomBar(
                                 .width(46.dp)
                                 .height(28.dp)
                                 .clip(RoundedCornerShape(50))
+                                .liveAnimeBorder(
+                                    enabled = liveAnimeEnabled && selected,
+                                    animated = liveAnimeConfig.animatedBorder,
+                                    shape = RoundedCornerShape(50),
+                                )
                                 .background(pillColor),
                             contentAlignment = Alignment.Center,
                         ) {

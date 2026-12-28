@@ -429,12 +429,24 @@ class RouteActivity : ComponentActivity() {
                     }
                 }
 
+                val liveAnimeConfig = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
+                val liveAnimeDark = me.rerere.rikkahub.ui.theme.LocalDarkMode.current
                 Box(modifier = Modifier.fillMaxSize()) {
+                if (liveAnimeConfig.enabled) {
+                    me.rerere.rikkahub.ui.theme.LiveAnimeBackground(
+                        config = liveAnimeConfig,
+                        darkTheme = liveAnimeDark,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .semantics { testTagsAsResourceId = true }
-                        .background(MaterialTheme.colorScheme.background)
+                        .background(
+                            if (liveAnimeConfig.enabled) androidx.compose.ui.graphics.Color.Transparent
+                            else MaterialTheme.colorScheme.background
+                        )
                 ) {
                     Box(
                         modifier = Modifier
@@ -463,7 +475,10 @@ class RouteActivity : ComponentActivity() {
                             onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
                         transitionSpec = {
                             if (backStack.size == 1) fadeIn() togetherWith fadeOut()
-                            else {
+                            else if (liveAnimeConfig.enabled) {
+                                (slideInHorizontally { it / 2 } + fadeIn() + scaleIn(initialScale = 0.94f)) togetherWith
+                                    (slideOutHorizontally { -it / 3 } + scaleOut(targetScale = 0.9f) + fadeOut())
+                            } else {
                                 slideInHorizontally { it } togetherWith
                                     slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
                             }

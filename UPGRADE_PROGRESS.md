@@ -185,4 +185,12 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 - Enabled barge-in (`tts.stop()` on mic tap / voice mode start), editable live dictation with optional `voiceAutoSend` (default OFF in `DisplaySetting`), hands-free voice mode for all model providers, and `RuakVoiceSetupCard` in `SettingSpeechPage` (with `ACTION_INSTALL_TTS_DATA` button).
 - Added `VoiceHelpersTest.kt`.
 
+### Phase 9 — Live Anime UI engine (`upgrade/p9-live-anime-ui`, `versionCode = 10`)
+- Added optional `DisplaySetting` fields defaulting to **OFF**: `liveAnimeEnabled = false`, `liveAnimeStyle = "matrix"`, `liveAnimeQuality = "medium"`, `liveAnimeAnimatedBorder = true` (OFF restores exact original UI).
+- Added pure JVM `LiveAnimeConfig.kt` (`LiveAnimeStyle`: Matrix/Code Rain, Neon Particles, Grid Scan; `LiveAnimeQuality`: Low/Medium capped at `33L` ms / 30 FPS, High `16L` ms; `LiveAnimePolicy.shouldAnimate` pausing when OFF, backgrounded, battery saver ON, or reduced motion; high-contrast `neonColorScheme` layered over theme).
+- Added zero-allocation Compose Canvas `LiveAnimeEngine.kt` (`LiveAnimeBackground` with pre-allocated `FloatArray` buffers and readability scrim, original procedural art only; `Modifier.liveAnimeBorder`; `LiveAnimeThinkingPulse`).
+- Wired into `Theme.kt`, `RouteActivity.kt` (live background + energetic transitions when ON), `RuakBottomBar.kt` (translucent surface + glowing active pill border), `ChatInput.kt` (translucent glowing animated border), `ChatList.kt` (`animateItem()` + `LiveAnimeThinkingPulse`), and `SettingPreferencesThemePage.kt` (**Live Anime Engine** card under Settings → Theme).
+- Added `LiveAnimeConfigTest.kt`.
+
+
 
