@@ -1,6 +1,6 @@
 # UPGRADE_PROGRESS.md — RUAK AGENT
 
-Last updated: 2026-12-27 (branch `upgrade/p6-antigravity-browser`)
+Last updated: 2026-12-28 (branch `upgrade/p9-live-anime-ui`, Phases 1–9 complete & CI green)
 Master prompt: `RUAK_Antigravity_Master_Prompt.md` (old `RUAK_AGENT_UPGRADE_PROMPT.md` ignored per instructions).
 Target device: Xiaomi Redmi 9A (M2006C3LI), Android 11 / SDK 30, 32-bit `armeabi-v7a`, ~2 GB RAM, MIUI.
 
@@ -50,9 +50,9 @@ Checked against `feature/ruak-branding-assets` (contains `master` commit `990cc6
 - [x] **Phase 4:** Background & floating progress — extend `ChatGenerationForegroundService` + partial wake lock + notifications, optional `SYSTEM_ALERT_WINDOW` floating status bubble with Q&A from saved run state, permission screen incl. MIUI Autostart fallback (no Accessibility required) (`upgrade/p4-background-floating-progress`, PR #8).
 - [x] **Phase 5:** Startup — measure cold start, SDK 30 first-frame branded `windowBackground`, move heavy init off main thread/first frame, ~3 s branded cold-start splash with real progress bar & percent (warm start immediate) (`upgrade/p5-fast-startup-splash`, PR #9).
 - [x] **Phase 6:** Antigravity tab & in-app browser — diagnose blank WebView, fix popups/file chooser/downloads/desktop toggle/PTR/error+retry/memory release, add safe normal browser (max 3 tabs, history, clear data), honest Google OAuth messaging + open official app/Play Store (`upgrade/p6-antigravity-browser`, PR #10).
-- [ ] **Phase 7:** Branding, defaults, Developer section — single `RUAK AGENT` default assistant with `ruak_logo.png` + safe migration, default user `Aftab Khan` with `aftab_profile.png`, About/launcher/notification icons (single-color silhouette), Developer page with animated photo frame & links.
-- [ ] **Phase 8:** Voice — zero-setup Android `SpeechRecognizer` (hi-IN/en-IN/Hinglish) fallback, system TTS (`en-IN`/`hi-IN`) + cloud TTS skipping code/diffs/links, hands-free mode with barge-in & voice commands (never approves protected actions).
-- [ ] **Phase 9:** Live Anime UI engine (optional, default OFF) — Compose Canvas live backgrounds, neon translucent theme/animations, original art only, Low/Med/High quality caps, pause/battery-saver/reduced-motion aware, zero per-frame allocations.
+- [x] **Phase 7:** Branding, defaults, Developer section — single `RUAK AGENT` default assistant with `ruak_logo.png` + safe migration, default user `Aftab Khan` with `aftab_profile.png`, About/launcher/notification icons (single-color silhouette), Developer page with animated photo frame & links (`upgrade/p7-branding-developer`, PR #11).
+- [x] **Phase 8:** Voice — zero-setup Android `SpeechRecognizer` (hi-IN/en-IN/Hinglish) fallback, system TTS (`en-IN`/`hi-IN`) + cloud TTS skipping code/diffs/links, hands-free mode with barge-in & voice commands (never approves protected actions) (`upgrade/p8-voice-handsfree`, PR #12).
+- [x] **Phase 9:** Live Anime UI engine (optional, default OFF) — Compose Canvas live backgrounds, neon translucent theme/animations, original art only, Low/Med/High quality caps, pause/battery-saver/reduced-motion aware, zero per-frame allocations (`upgrade/p9-live-anime-ui`, PR #13).
 
 ---
 
@@ -175,22 +175,27 @@ Verified directly in repository provider adapters and agent loop (no guesswork):
 - Default user profile set to `Aftab Khan` + `ruak://drawable/aftab_profile` (only when blank / `Avatar.Dummy`).
 - Updated `SettingAboutPage` (RUAK logo, `RUAK AGENT`, GNU AGPL-3.0 forked from RikkaHub, Developer row) and added `SettingPage` → `Developer` → `DeveloperPage` (animated rotating gradient ring + soft glow around `aftab_profile`, Instagram `@aftab.khan.in`, GitHub `@aftabkhanldh`, The Aftab Archive + hiring note, Portfolio site).
 - Updated `SettingsStoreTest.kt` for single default assistant (added custom second assistant to preserve coverage) and added `Phase7BrandingMigrationTest.kt`.
-- **CI GREEN:** `pull_request` `52142881704` (web 31s, Android 6m37s), `push` `52142876637` (web 23s, Android 6m51s), artifact `17989652960` (`debug-apk-armeabi-v7a`, `59906004` bytes zipped).
+- **CI GREEN:** `pull_request` `52142881704` (web 31s, Android 6m37s), `push` `52142876637` (web 23s, Android 6m51s), single APK **59.03 MB** (11 valid ELF32 ARM libs), artifact `17989652960` (`debug-apk-armeabi-v7a`, `59906004` bytes zipped).
 
-### Phase 8 — Voice (`upgrade/p8-voice-handsfree`, `versionCode = 9`)
+### Phase 8 — Voice (`upgrade/p8-voice-handsfree`, PR #12, `versionCode = 9`)
 - Added `<action android:name="android.speech.RecognitionService" />` to `AndroidManifest.xml` `<queries>` (required for Android 11 / SDK 30 `SpeechRecognizer` package visibility).
 - Added zero-setup `AndroidSpeechRecognizerController` (`en-IN` / `hi-IN` Hinglish, live partial transcripts, turn completion) and automatic fallback in `ASR.kt` & `VoiceMode.kt` when no cloud ASR provider is configured.
 - Upgraded `SystemTTSProvider` to prefer installed `en-IN` / `hi-IN` Google voice (with safe fallback to `Locale.getDefault()`).
 - Added pure JVM `VoiceHelpers.kt` (`SpeechTextSanitizer` stripping fenced code, inline code, diffs, and URLs in `TTS.kt`; `VoiceCommandParser` supporting `"status batao"`, `"roko"`, `"resume karo"` and **explicitly blocking** approvals/merge/yes/ha/confirm/destructive phrases; `VoiceLocaleSelector`).
 - Enabled barge-in (`tts.stop()` on mic tap / voice mode start), editable live dictation with optional `voiceAutoSend` (default OFF in `DisplaySetting`), hands-free voice mode for all model providers, and `RuakVoiceSetupCard` in `SettingSpeechPage` (with `ACTION_INSTALL_TTS_DATA` button).
 - Added `VoiceHelpersTest.kt`.
+- **CI GREEN:** `push` `52200307318` (web 31s, Android 6m59s), `pull_request` `52200311983`, single APK **59.06 MB** (11 valid ELF32 ARM libs), artifact `18011739092` (`debug-apk-armeabi-v7a`, `59930158` bytes zipped).
 
-### Phase 9 — Live Anime UI engine (`upgrade/p9-live-anime-ui`, `versionCode = 10`)
+### Phase 9 — Live Anime UI engine (`upgrade/p9-live-anime-ui`, PR #13, `versionCode = 10`) — FINAL
 - Added optional `DisplaySetting` fields defaulting to **OFF**: `liveAnimeEnabled = false`, `liveAnimeStyle = "matrix"`, `liveAnimeQuality = "medium"`, `liveAnimeAnimatedBorder = true` (OFF restores exact original UI).
 - Added pure JVM `LiveAnimeConfig.kt` (`LiveAnimeStyle`: Matrix/Code Rain, Neon Particles, Grid Scan; `LiveAnimeQuality`: Low/Medium capped at `33L` ms / 30 FPS, High `16L` ms; `LiveAnimePolicy.shouldAnimate` pausing when OFF, backgrounded, battery saver ON, or reduced motion; high-contrast `neonColorScheme` layered over theme).
 - Added zero-allocation Compose Canvas `LiveAnimeEngine.kt` (`LiveAnimeBackground` with pre-allocated `FloatArray` buffers and readability scrim, original procedural art only; `Modifier.liveAnimeBorder`; `LiveAnimeThinkingPulse`).
 - Wired into `Theme.kt`, `RouteActivity.kt` (live background + energetic transitions when ON), `RuakBottomBar.kt` (translucent surface + glowing active pill border), `ChatInput.kt` (translucent glowing animated border), `ChatList.kt` (`animateItem()` + `LiveAnimeThinkingPulse`), and `SettingPreferencesThemePage.kt` (**Live Anime Engine** card under Settings → Theme).
 - Added `LiveAnimeConfigTest.kt`.
+- **CI GREEN (FINAL APK containing Phases 1–9):** `push` `52200549604`, `pull_request` `52200554610` (web 23s, Android 5m41s), single APK **59.09 MB** (`app-github-armeabi-v7a-debug.apk`, 11 valid ELF32 ARM libs, all 5 core libs present, no other ABIs), artifact `18013340056` (`59963075` bytes zipped) at `https://github.com/aftabkhanldh/My-Ai-Agent/actions/runs/52200549604`.
+
+All PRs (#5–#13) remain OPEN (none merged) pending explicit `"merge karo"` instruction.
+
 
 
 
