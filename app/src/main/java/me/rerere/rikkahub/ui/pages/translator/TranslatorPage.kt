@@ -39,6 +39,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -116,7 +117,7 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
         }
     }
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             TopAppBar(
                 title = {

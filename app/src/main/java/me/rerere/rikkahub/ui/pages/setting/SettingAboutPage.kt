@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -88,7 +89,7 @@ fun SettingAboutPage() {
     // 表情从 logo 中心喷出，坐标要换算到 EmojiBurstHost 里
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var logoCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    Scaffold(
+    RuakScaffold(
         topBar = {
             TopAppBar(
                 title = {
@@ -162,9 +163,9 @@ fun SettingAboutPage() {
                                 }
                         ) {
                             androidx.compose.foundation.Image(
-                                painter = androidx.compose.ui.res.painterResource(R.drawable.ruak_logo),
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.ruak_splash_mark),
                                 contentDescription = "RUAK AGENT",
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -185,7 +186,7 @@ fun SettingAboutPage() {
                         item(
                             onClick = { navController.navigate(Screen.SettingDeveloper) },
                             leadingContent = { CardGroupIcon(HugeIcons.Code, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("Aftab Khan · @aftabkhanldh") },
+                            supportingContent = { Text("Aftab Khan · github.com/aftabkhanldh") },
                             headlineContent = { Text("Developer") },
                         )
                         item(

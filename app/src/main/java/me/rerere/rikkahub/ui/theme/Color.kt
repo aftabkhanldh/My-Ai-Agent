@@ -176,6 +176,13 @@ object CustomColors {
 
     val topBarColors: TopAppBarColors
         @Composable get() {
+            if (LocalLiveAnimeEnabled.current) {
+                val scrolled = ruakGlassSurfaceColor(alphaOverride = 0.72f)
+                return TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = scrolled,
+                )
+            }
             return if (!LocalDarkMode.current) TopAppBarDefaults.topAppBarColors(
                 containerColor = colorScheme.surfaceContainer,
                 scrolledContainerColor = colorScheme.surfaceContainer
@@ -183,13 +190,19 @@ object CustomColors {
         }
 
     val cardColors: CardColors
-        @Composable get() = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer)
+        @Composable get() = CardDefaults.cardColors(
+            containerColor = if (LocalLiveAnimeEnabled.current) ruakGlassSurfaceColor() else colorScheme.surfaceContainer
+        )
 
     val cardColorsOnSurfaceContainer: CardColors
-        @Composable get() = CardDefaults.cardColors(containerColor = colorScheme.surfaceBright)
+        @Composable get() = CardDefaults.cardColors(
+            containerColor = if (LocalLiveAnimeEnabled.current) ruakGlassSurfaceColor(0.58f) else colorScheme.surfaceBright
+        )
 
     val listItemColors: ListItemColors
-        @Composable get() = ListItemDefaults.colors(containerColor = colorScheme.surfaceBright)
+        @Composable get() = ListItemDefaults.colors(
+            containerColor = if (LocalLiveAnimeEnabled.current) ruakGlassSurfaceColor(0.46f) else colorScheme.surfaceBright
+        )
 
     // 浅色模式下页面背景和悬浮工具栏默认的底色相同，用强调色的版本才分得开
     val floatingToolbarColors: FloatingToolbarColors

@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -37,7 +38,7 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {
@@ -84,6 +85,13 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
                 val display = settings.displaySetting
                 val currentStyle = me.rerere.rikkahub.ui.theme.LiveAnimeStyle.fromKey(display.liveAnimeStyle)
                 val currentQuality = me.rerere.rikkahub.ui.theme.LiveAnimeQuality.fromKey(display.liveAnimeQuality)
+                val runtimeConfig = me.rerere.rikkahub.ui.theme.LiveAnimeRuntimeConfig(
+                    enabled = display.liveAnimeEnabled,
+                    style = currentStyle,
+                    quality = currentQuality,
+                    animatedBorder = display.liveAnimeAnimatedBorder,
+                )
+                val pauseReason = me.rerere.rikkahub.ui.theme.rememberLiveAnimePauseReason(runtimeConfig)
                 CardGroup(title = { Text("Live Anime Engine") }) {
                     switchItem(
                         checked = display.liveAnimeEnabled,
@@ -94,7 +102,7 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
                         },
                         headlineContent = { Text("Live Anime Engine") },
                         supportingContent = {
-                            Text("Optional neon Canvas UI layered over your theme. Off restores the exact default UI.")
+                            Text("Status: ${pauseReason.label}. Optional Canvas UI with 3 modes (capped at 30 FPS). Off restores the exact default UI.")
                         },
                     )
                     if (display.liveAnimeEnabled) {
@@ -119,7 +127,7 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
                             },
                             headlineContent = { Text("Quality & frame cap") },
                             supportingContent = {
-                                Text("${currentQuality.label} · pauses off-screen, honors battery saver & reduced motion (tap to cycle)")
+                                Text("${currentQuality.label} · ${pauseReason.label} · pauses off-screen, Battery Saver & reduced motion (tap to cycle)")
                             },
                         )
                         switchItem(
@@ -130,7 +138,7 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
                                 }
                             },
                             headlineContent = { Text("Animated neon borders") },
-                            supportingContent = { Text("Subtle glowing border around active navigation and cards.") },
+                            supportingContent = { Text("Glass cards with glowing border & press burst.") },
                         )
                     }
                 }

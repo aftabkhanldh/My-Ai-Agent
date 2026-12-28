@@ -337,14 +337,15 @@ fun AntigravityPersistentTabHost(
             .zIndex(if (visible) 1f else -1f)
             .graphicsLayer { alpha = if (visible) 1f else 0f },
     ) {
+        val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(if (liveAnimeOn) Color.Transparent else MaterialTheme.colorScheme.background),
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 1.dp,
+                color = if (liveAnimeOn) me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.58f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = if (liveAnimeOn) 0.dp else 1.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.statusBarsPadding()) {

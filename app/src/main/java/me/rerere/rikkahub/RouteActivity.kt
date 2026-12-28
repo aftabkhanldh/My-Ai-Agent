@@ -419,7 +419,7 @@ class RouteActivity : ComponentActivity() {
                     }
                     me.rerere.rikkahub.startup.StartupCoordinator.markColdSplashCompleted()
                     showSplash = false
-                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF090C11.toInt()))
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF040918.toInt()))
                 }
 
                 var everOpenedAntigravity by remember { mutableStateOf(false) }

@@ -81,7 +81,7 @@ fun RikkahubTheme(
             theme.getColorScheme(dark = darkTheme)
         }
     }
-    val colorSchemeConverted = remember(darkTheme, amoledDarkMode, colorScheme, liveAnimeConfig.enabled) {
+    val colorSchemeConverted = remember(darkTheme, amoledDarkMode, colorScheme, liveAnimeConfig.enabled, liveAnimeConfig.style) {
         val base = if (darkTheme && amoledDarkMode) {
             colorScheme.copy(
                 background = AMOLED_DARK_BACKGROUND,
@@ -91,7 +91,7 @@ fun RikkahubTheme(
             colorScheme
         }
         if (liveAnimeConfig.enabled) {
-            LiveAnimePolicy.neonColorScheme(base, dark = darkTheme)
+            LiveAnimePolicy.neonColorScheme(base, dark = darkTheme, style = liveAnimeConfig.style)
         } else {
             base
         }

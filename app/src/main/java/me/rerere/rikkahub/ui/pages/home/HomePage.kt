@@ -31,6 +31,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,7 +86,7 @@ fun HomePage(vm: HomeVM = koinViewModel()) {
     val conversationListState = rememberLazyListState()
     val assistantGridState = rememberLazyGridState()
 
-    Scaffold(
+    RuakScaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             Column(modifier = Modifier.statusBarsPadding()) {

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.floating
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -51,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.DropShadowPainter
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -126,54 +129,122 @@ data class FloatingChatUiState(
     val failed: Boolean get() = !generating && error != null
 }
 
-/** 收起时的小图标：应用 logo，生成中轮廓不停变形，结束后在角上标出结果 */
+/**
+ * Crisp unclipped home-screen floating bubble using `ruak_splash_mark`:
+ * - Working: rotating gradient arc + pulsing neon outer halo.
+ * - Idle: slow breathing scale + subtle ambient ring.
+ * - Success / Error: emerald green / crimson red ring and corner badge.
+ */
 @Composable
 fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val logoLayers = rememberAppLogoLayers()
-    val shapePosition = remember { Animatable(0f) }
-    val spin = remember { Animatable(0f) }
-    // 收起到面板时窗口隐藏，帧还在跑，停下动画
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val morphing = state.generating && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-    // 节奏照搬 LoadingIndicator：固定间隔变一个形状，弹簧和计时同时跑，另外整体匀速自转
-    LaunchedEffect(morphing) {
-        if (!morphing) {
-            // 停在一个完整的形状上
-            shapePosition.animateTo(ceil(shapePosition.value), MorphSpring)
-            return@LaunchedEffect
-        }
-        launch {
-            spin.animateTo(
-                targetValue = spin.value + 360f,
-                animationSpec = infiniteRepeatable(tween(SPIN_DURATION_MILLIS, easing = LinearEasing)),
+    val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val working = state.generating && resumed
+    val isError = !state.generating && state.error != null
+    val isSuccess = !state.generating && state.error == null && state.pendingTools.isEmpty() && state.hasReply
+
+    val spin = remember { Animatable(0f) }
+    val breath = remember { Animatable(1f) }
+    val pulse = remember { Animatable(0.35f) }
+
+    LaunchedEffect(working, resumed) {
+        if (!resumed) return@LaunchedEffect
+        if (working) {
+            launch {
+                spin.animateTo(
+                    targetValue = spin.value + 360f,
+                    animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing)),
+                )
+            }
+            launch {
+                pulse.animateTo(
+                    targetValue = 0.85f,
+                    animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Reverse),
+                )
+            }
+            breath.animateTo(1.04f, tween(300))
+        } else {
+            pulse.snapTo(0.30f)
+            breath.animateTo(
+                targetValue = 1.03f,
+                animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Reverse),
             )
-        }
-        while (true) {
-            val morph = launch { shapePosition.animateTo(floor(shapePosition.value) + 1f, MorphSpring) }
-            delay(MORPH_INTERVAL_MILLIS)
-            morph.join()
         }
     }
 
-    val logoShape = logoMorphShape(shapePosition.value, extraRotation = spin.value)
+    val ringPrimary = when {
+        isError -> Color(0xFFFF4D6D)
+        isSuccess -> Color(0xFF00E676)
+        state.pendingTools.isNotEmpty() -> Color(0xFFFFBE4A)
+        working -> Color(0xFF00E5FF)
+        else -> Color(0xFF4C8DFF)
+    }
+    val ringSecondary = when {
+        isError -> Color(0xFFFF1744)
+        isSuccess -> Color(0xFF00BFA5)
+        working -> Color(0xFFB14EFF)
+        else -> Color(0xFFB14EFF)
+    }
 
-    // 不用 Surface：它会吃掉触摸事件，拖动交给 FloatingX 处理
-    Box(modifier = Modifier.padding(6.dp)) {
+    Box(
+        modifier = Modifier
+            .padding(6.dp)
+            .size(62.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Animated outer ring + pulsing halo (no concave shadow caching, zero leak).
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val r = size.minDimension * 0.5f
+            if (working) {
+                drawCircle(
+                    color = ringPrimary.copy(alpha = pulse.value * 0.34f),
+                    radius = r,
+                )
+            }
+            drawCircle(
+                color = ringPrimary.copy(alpha = if (working) 0.28f else 0.45f),
+                radius = r - 3.dp.toPx(),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+            )
+            if (working) {
+                drawArc(
+                    brush = androidx.compose.ui.graphics.Brush.sweepGradient(
+                        listOf(ringPrimary, ringSecondary, Color.Transparent, ringPrimary)
+                    ),
+                    startAngle = spin.value,
+                    sweepAngle = 250f,
+                    useCenter = false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 3.2.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    ),
+                )
+            }
+        }
         Box(
             modifier = Modifier
-                .size(52.dp)
-                // 不能用 elevation 阴影：轮廓是凹多边形，每帧都要重新三角剖分，变形时会把 RenderThread 卡住几十秒
-                .morphingDropShadow(logoShape, BubbleShadow)
-                .clip(logoShape)
-                .clickable(onClick = onClick)
-                .drawAppLogo(logoLayers)
-        )
+                .size(48.dp)
+                .graphicsLayer {
+                    scaleX = breath.value
+                    scaleY = breath.value
+                }
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.ruak_splash_mark),
+                contentDescription = "RUAK AGENT",
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         when {
-            state.generating -> {}
-            state.error != null -> StatusBadge(HugeIcons.Alert01, colors.error, colors.onError)
-            state.pendingTools.isNotEmpty() -> StatusBadge(HugeIcons.Wrench01, colors.error, colors.onError)
-            state.hasReply -> StatusBadge(HugeIcons.Tick01, colors.primary, colors.onPrimary)
+            state.generating -> Unit
+            isError -> StatusBadge(HugeIcons.Alert01, Color(0xFFFF4D6D), Color.White)
+            state.pendingTools.isNotEmpty() -> StatusBadge(HugeIcons.Wrench01, Color(0xFFFFBE4A), Color.Black)
+            isSuccess -> StatusBadge(HugeIcons.Tick01, Color(0xFF00C853), Color.White)
         }
     }
 }

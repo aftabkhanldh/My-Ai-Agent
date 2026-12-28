@@ -2,9 +2,9 @@
 <resources>
   <style name="Theme.Rikkahub" parent="android:Theme.Material.NoActionBar">
     <item name="android:windowBackground">@drawable/ruak_splash_window</item>
-    <item name="android:colorBackground">#FF090C11</item>
-    <item name="android:statusBarColor">#FF090C11</item>
-    <item name="android:navigationBarColor">#FF090C11</item>
+    <item name="android:colorBackground">#FF040918</item>
+    <item name="android:statusBarColor">#FF040918</item>
+    <item name="android:navigationBarColor">#FF040918</item>
     <item name="android:windowLightStatusBar">false</item>
   </style>
 </resources>

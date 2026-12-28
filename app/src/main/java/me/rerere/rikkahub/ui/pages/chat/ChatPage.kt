@@ -38,6 +38,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +49,11 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -422,12 +428,15 @@ private fun ChatPageContent(
         previewMode = false
     }
 
+    val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
     Surface(
-        color = MaterialTheme.colorScheme.background,
+        color = if (liveAnimeOn) Color.Transparent else MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize()
     ) {
-        AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
-        Scaffold(
+        if (!liveAnimeOn) {
+            AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
+        }
+        RuakScaffold(
             topBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopBar(
@@ -646,6 +655,13 @@ private fun ChatPageContent(
                             onResume = { chatService.resumeAgentRun(conversation.id) },
                             onSwitchModel = { showSwitchModelDialog = true },
                             onDismiss = { agentRunStore.clear(conversation.id.toString()) },
+                        )
+                    }
+                    if (loadingJob != null && me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current) {
+                        AgentHudStrip(
+                            step = savedRun?.step ?: 1,
+                            toolName = savedRun?.lastToolName ?: processingStatus ?: "Thinking…",
+                            startedAtMs = savedRun?.startedAtEpochMs ?: 0L,
                         )
                     }
                     ChatInput(
@@ -1460,3 +1476,99 @@ private fun formatCompactTokens(tokens: Long): String = when {
     tokens >= 1_000L -> "%.1fK".format(tokens / 1_000.0)
     else -> tokens.toString()
 }
+
+@Composable
+private fun AgentHudStrip(
+    step: Int,
+    toolName: String,
+    startedAtMs: Long,
+) {
+    val config = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
+    val palette = me.rerere.rikkahub.ui.theme.LiveAnimePolicy.paletteFor(config.style)
+    var nowMs by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+    val originMs = remember(startedAtMs) { if (startedAtMs > 0L) startedAtMs else System.currentTimeMillis() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+    val elapsedSec = ((nowMs - originMs) / 1000L).coerceAtLeast(0L)
+    val timerText = "%02d:%02d".format(elapsedSec / 60L, elapsedSec % 60L)
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "hud_scan")
+    val scanPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+        ),
+        label = "hud_scan_phase",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .clip(shape)
+            .background(me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.68f))
+            .border(1.dp, palette.primary.copy(alpha = 0.58f), shape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(palette.primary),
+            )
+            Text(
+                text = "STEP ${step.coerceAtLeast(1)}",
+                color = palette.primary,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            )
+            Text(
+                text = toolName,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = timerText,
+                color = palette.secondary,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            )
+        }
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(2.dp),
+        ) {
+            val barW = size.width * 0.28f
+            val x = (size.width + barW) * scanPhase - barW
+            val left = x.coerceAtLeast(0f)
+            val width = (x + barW).coerceAtMost(size.width) - left
+            if (width > 0f) {
+                drawRect(
+                    color = palette.primary,
+                    topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
+                    size = androidx.compose.ui.geometry.Size(width, size.height),
+                )
+            }
+        }
+    }
+}
+
