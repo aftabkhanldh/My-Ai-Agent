@@ -341,7 +341,7 @@ fun AntigravityPersistentTabHost(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (liveAnimeOn) Color.Transparent else MaterialTheme.colorScheme.background),
+                .background(if (liveAnimeOn) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background),
         ) {
             Surface(
                 color = if (liveAnimeOn) me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.58f) else MaterialTheme.colorScheme.surfaceContainerLow,
