@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -135,7 +136,7 @@ fun PromptPage(vm: PromptVM = koinViewModel()) {
     val pagerState = rememberPagerState { PromptTab.entries.size }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 navigationIcon = { BackButton() },

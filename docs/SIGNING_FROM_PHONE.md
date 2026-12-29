@@ -59,11 +59,12 @@ Click **New repository secret** for each of these exact names:
 | `KEY_ALIAS` | `ruak_release` (or whatever `-alias` you used) |
 | `KEY_PASSWORD` | The key (`keypass`) password you chose |
 
-## Step 6: Run the Signed Release Build
+## Step 6: Run the Signed Release Build (and Stable CI Debug Builds)
 1. Open the **Actions** tab on GitHub → select **Build & Release Signed APK**.
 2. Tap **Run workflow** (leave release tag blank for auto `v<version>-build.<run_number>`, or enter e.g. `v0.1.0`).
-3. Wait for green check. The workflow verifies `lib/armeabi-v7a/` contains `libsimple.so`, `libsqlite3x.so`, `libquickjs.so`, `libtermux.so`, and `libworkspace.so`, and publishes:
-   - `ruak-agent-<tag>-armeabi-v7a.apk` ← **download this for your 32-bit phone**
-   - `ruak-agent-<tag>-arm64-v8a.apk`
-   - `ruak-agent-<tag>-universal.apk`
-4. Clear your phone clipboard after adding `KEYSTORE_BASE64`.
+3. Wait for green check. The workflow verifies there is **exactly one** `armeabi-v7a` APK containing `libsimple.so`, `libsqlite3x.so`, `libquickjs.so`, `libtermux.so`, and `libworkspace.so`, uploads it as an Actions artifact (`release-apk-armeabi-v7a`), and publishes:
+   - `ruak-agent-<tag>-armeabi-v7a.apk` ← **single 32-bit ARM APK for your Redmi 9A**
+4. Once these 4 secrets are added, **Android CI Check** (`ci.yml`) also signs `debug-apk-armeabi-v7a` with the same keystore so future CI debug updates install over each other cleanly.
+5. **Before switching signatures or moving from `.debug` (`com.aftabkhanldh.aicoder.debug`) to Release (`com.aftabkhanldh.aicoder`):** run **Data Backup** inside the app first, because release is a separate app without the debug app's chats.
+6. Clear your phone clipboard after adding `KEYSTORE_BASE64`.
+

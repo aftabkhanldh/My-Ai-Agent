@@ -32,14 +32,35 @@ class SystemTTSProvider : TTSProvider<TTSProviderSetting.SystemTTS> {
                 if (status == TextToSpeech.SUCCESS) {
                     val ttsInstance = tts ?: error("TextToSpeech instance is null")
 
-                // Set language
-                val locale = Locale.getDefault()
-                val langResult = ttsInstance.setLanguage(locale)
+                // Prefer installed en-IN / hi-IN voice (Google voice if available), else system default.
+                val preferredVoice = runCatching {
+                    val voices = ttsInstance.voices.orEmpty()
+                    val ranked = voices.filter { voice ->
+                        val tag = voice.locale.toLanguageTag().lowercase(Locale.ROOT)
+                        tag.startsWith("en-in") || tag.startsWith("hi-in")
+                    }
+                    ranked.sortedWith(
+                        compareByDescending<android.speech.tts.Voice> {
+                            it.name.contains("google", ignoreCase = true)
+                        }.thenByDescending {
+                            it.locale.toLanguageTag().equals("en-IN", ignoreCase = true)
+                        }.thenBy {
+                            it.isNetworkConnectionRequired
+                        }
+                    ).firstOrNull()
+                }.getOrNull()
 
-                if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-                    langResult == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    Log.w(TAG, "generateSpeech: Language $locale not supported")
+                if (preferredVoice != null) {
+                    runCatching { ttsInstance.voice = preferredVoice }
+                    ttsInstance.setLanguage(preferredVoice.locale)
+                } else {
+                    val locale = Locale.getDefault()
+                    val langResult = ttsInstance.setLanguage(locale)
+                    if (langResult == TextToSpeech.LANG_MISSING_DATA ||
+                        langResult == TextToSpeech.LANG_NOT_SUPPORTED
+                    ) {
+                        Log.w(TAG, "generateSpeech: Language $locale not supported")
+                    }
                 }
 
                 // Set speech parameters

@@ -36,6 +36,19 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.conversationIntent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import me.rerere.rikkahub.data.agent.AgentRunStore
+import me.rerere.rikkahub.data.agent.AgentStatusResponder
+import me.rerere.rikkahub.data.agent.SavedAgentRun
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
@@ -73,10 +86,15 @@ class ChatFloatingWindows(
     private val tracker: ChatFloatingTracker,
     private val phoneUseManager: PhoneUseManager,
     lazyChatService: Lazy<ChatService>,
+    private val agentRunStore: AgentRunStore? = null,
 ) {
     private val chatService by lazyChatService
     private var bubble: OverlayWindow? = null
     private var panel: OverlayWindow? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private val localStatusAnswer = MutableStateFlow<String?>(null)
+    private val micListening = MutableStateFlow(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     // 悬浮窗显示期间一直汇总，气泡和面板切换时直接拿到当前状态，不会先空一帧
     private val uiState: StateFlow<FloatingChatUiState?> = tracker.window
@@ -106,14 +124,7 @@ class ChatFloatingWindows(
         }
     }
 
-    /**
-     * Phone Use 截图或执行手势时让出屏幕：悬浮窗不能出现在截图里，也不能挡住落在它位置上的点击。
-     * 不用 hide()，它带动画，每个动作都收起再弹出会一直闪；这里只让窗口透明并且不接收触摸。
-     * 透明度要改窗口参数而不是 View：Android 12 起，触摸穿过不透明的悬浮窗落到别的应用上会被系统丢弃，
-     * 系统看的是窗口的透明度。
-     */
     private fun yieldScreen(yielding: Boolean) {
-        // 展开的面板盖住屏幕上半部分还占着输入焦点，模型操作时直接收起
         if (yielding) tracker.collapse()
         listOfNotNull(bubble, panel).forEach { window ->
             window.alpha = if (yielding) 0f else 1f
@@ -122,25 +133,29 @@ class ChatFloatingWindows(
     }
 
     private fun chatState(id: Uuid): Flow<FloatingChatUiState> {
-        // 只显示这一轮的错误。开始时间要用启动任务时记下的，等这里观察到任务再取会晚于快速失败时报的错
         val error = combine(chatService.errors, chatService.getGenerationStartedAtFlow(id)) { errors, since ->
             since?.let { errors.lastOrNull { it.conversationId == id && it.timestamp >= since } }
         }
         val conversation = combine(chatService.getConversationFlow(id), chatService.getReplyMessageIdFlow(id), ::Pair)
-        return combine(
+        val runFlow: Flow<SavedAgentRun?> = agentRunStore?.observe(id.toString()) ?: flowOf(null)
+        val baseFlow = combine(
             conversation,
             chatService.getGenerationJobStateFlow(id).map { it != null },
             chatService.getProcessingStatusFlow(id),
             chatService.getInboxFlow(id),
             error,
-        ) { (conversation, replyMessageId), generating, processingStatus, queue, error ->
-            buildFloatingChatUiState(conversation, replyMessageId, generating, processingStatus, queue, error)
+        ) { (conv, replyMessageId), generating, processingStatus, queue, err ->
+            buildFloatingChatUiState(conv, replyMessageId, generating, processingStatus, queue, err, agentRun = null)
+        }
+        return combine(baseFlow, runFlow) { state, run ->
+            state.copy(agentRun = run)
         }.flowOn(Dispatchers.Default)
     }
 
     private fun render(expanded: Boolean?) {
-        // 后台弹不出权限申请页，没有权限就不显示
         if (expanded == null || !canDrawOverlays(context)) {
+            stopSpeechRecognizer()
+            localStatusAnswer.value = null
             bubble?.dispose()
             panel?.dispose()
             bubble = null
@@ -152,8 +167,95 @@ class ChatFloatingWindows(
             bubble.hide()
             (panel ?: createPanel().also { panel = it }).show()
         } else {
+            stopSpeechRecognizer()
             panel?.hide()
             bubble.show()
+        }
+    }
+
+    private fun answerStatusLocally(conversationId: Uuid, question: String) {
+        val saved = agentRunStore?.get(conversationId.toString())
+        localStatusAnswer.value = AgentStatusResponder.answerFromSavedRun(saved, question)
+    }
+
+    private fun toggleMicForStatusQuestion(conversationId: Uuid) {
+        if (micListening.value) {
+            stopSpeechRecognizer()
+            return
+        }
+        val hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasAudio) {
+            localStatusAnswer.value = "Mic permission nahi hai. Text mein 'kahan tak pahuncha?' likhein ya Settings mein Microphone allow karein."
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            localStatusAnswer.value = "Is phone par speech recognizer available nahi hai. Type karke ya 'Status?' chip tap karke puchein."
+            return
+        }
+        mainHandler.post {
+            runCatching {
+                stopSpeechRecognizer()
+                val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+                speechRecognizer = recognizer
+                recognizer.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        micListening.value = true
+                    }
+
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        micListening.value = false
+                    }
+
+                    override fun onError(error: Int) {
+                        micListening.value = false
+                        stopSpeechRecognizer()
+                        localStatusAnswer.value = "Awaaz samajh nahi aayi — phir se mic tap karein ya 'Status?' chip dabayein."
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        micListening.value = false
+                        val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        stopSpeechRecognizer()
+                        if (heard.isBlank()) {
+                            answerStatusLocally(conversationId, "kahan tak pahuncha?")
+                        } else if (AgentStatusResponder.isStatusQuestion(heard)) {
+                            answerStatusLocally(conversationId, heard)
+                        } else {
+                            // Show current run status instantly; follow-up task text is answered safely without killing the run
+                            answerStatusLocally(conversationId, heard)
+                        }
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                }
+                micListening.value = true
+                recognizer.startListening(intent)
+            }.onFailure {
+                micListening.value = false
+                stopSpeechRecognizer()
+                localStatusAnswer.value = "Mic start nahi ho saka: ${it.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    private fun stopSpeechRecognizer() {
+        micListening.value = false
+        mainHandler.post {
+            runCatching {
+                speechRecognizer?.stopListening()
+                speechRecognizer?.destroy()
+            }
+            speechRecognizer = null
         }
     }
 
@@ -173,7 +275,6 @@ class ChatFloatingWindows(
         context = context,
         placement = OverlayPlacement.Top(offset = PANEL_TOP_OFFSET),
         animation = OverlayAnimation.Fade,
-        // 面板里有输入框，窗口要能获得焦点才能弹键盘；收起时窗口不可见，不会抢走其他应用的焦点
         focusable = true,
         onBackPressed = {
             tracker.collapse()
@@ -182,6 +283,8 @@ class ChatFloatingWindows(
     ) {
         WindowContent { state ->
             val conversationId = state.conversationId
+            val statusAnswer by localStatusAnswer.collectAsStateWithLifecycle()
+            val listening by micListening.collectAsStateWithLifecycle()
             ChatFloatingPanel(
                 state = state,
                 maxHeight = rememberPanelMaxHeight(),
@@ -192,8 +295,19 @@ class ChatFloatingWindows(
                     chatService.handleToolApproval(conversationId, toolCallId, approved)
                 },
                 onStop = { appScope.launch { chatService.stopGeneration(conversationId) } },
-                onSend = { text -> chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text))) },
+                onSend = { text ->
+                    if (AgentStatusResponder.isStatusQuestion(text)) {
+                        answerStatusLocally(conversationId, text)
+                    } else {
+                        chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text)))
+                    }
+                },
                 onResumeQueue = { chatService.resumeInbox(conversationId) },
+                localStatusAnswer = statusAnswer,
+                micListening = listening,
+                onAskStatusQuick = { answerStatusLocally(conversationId, "kahan tak pahuncha?") },
+                onMicClick = { toggleMicForStatusQuestion(conversationId) },
+                onClearStatusAnswer = { localStatusAnswer.value = null },
             )
         }
     }
@@ -212,12 +326,9 @@ class ChatFloatingWindows(
         }
     }
 
-    // 窗口隐藏时生命周期退回 STARTED，只在显示时订阅，流式输出不会让隐藏的窗口跟着重组
     @Composable
     private fun WindowContent(content: @Composable (FloatingChatUiState) -> Unit) {
         val state by uiState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
-        // 悬浮窗只在应用退到后台时显示，这时 Activity 上的常亮标志已经失效，Phone Use 操作别的应用时屏幕会按时熄灭。
-        // 生成期间改由显示着的悬浮窗保持亮屏。隐藏的窗口不可见，它的标志不起作用；手动按电源键锁屏不受影响
         val view = LocalView.current
         val generating = state?.generating == true
         DisposableEffect(view, generating) {
@@ -231,7 +342,6 @@ class ChatFloatingWindows(
         }
     }
 
-    // 面板窗口是 wrap_content，内容多了会伸出屏幕底部，按安全区里剩下的高度封顶
     @Composable
     private fun rememberPanelMaxHeight(): Dp {
         val configuration = LocalConfiguration.current
@@ -242,7 +352,6 @@ class ChatFloatingWindows(
     }
 
     private fun openConversation(conversationId: Uuid) {
-        // 有悬浮窗权限的应用允许从后台启动 Activity
         context.startActivity(
             conversationIntent(context, conversationId.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
@@ -257,8 +366,8 @@ internal fun buildFloatingChatUiState(
     processingStatus: String?,
     queue: InboxState,
     error: ChatError?,
+    agentRun: SavedAgentRun? = null,
 ): FloatingChatUiState {
-    // 不看末尾也不看节点选中的分支：重新生成较早的消息时，后面的节点还在，用户也可能切回了旧回复
     val reply = replyMessageId?.let { id ->
         conversation.messageNodes.firstNotNullOfOrNull { node -> node.messages.firstOrNull { it.id == id } }
     }
@@ -271,13 +380,12 @@ internal fun buildFloatingChatUiState(
         processingStatus = processingStatus,
         phase = reply?.generationPhase() ?: GenerationPhase.Waiting,
         hasReply = reply != null,
-        // 还没写正文时显示思考内容。按 Markdown 渲染，不能截断，切在代码块中间后面会整段错乱
         preview = text.ifEmpty { reasoning },
         previewIsReasoning = text.isEmpty(),
-        // 和 ChatService 判断是否在等审批用同一个条件，否则快速回复会被审批挡住却看不到原因
         pendingTools = conversation.pendingToolCalls,
         queuedCount = queue.items.size,
         queuePaused = queue.paused,
         error = error,
+        agentRun = agentRun,
     )
 }

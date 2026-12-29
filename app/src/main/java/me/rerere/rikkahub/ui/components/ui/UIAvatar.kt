@@ -143,8 +143,13 @@ fun UIAvatar(
             ) {
                 when (value) {
                     is Avatar.Image -> {
+                        val imageModel: Any = when (value.url) {
+                            me.rerere.rikkahub.data.datastore.RUAK_LOGO_AVATAR_URI -> me.rerere.rikkahub.R.drawable.ruak_logo
+                            me.rerere.rikkahub.data.datastore.DEFAULT_USER_AVATAR_URI -> me.rerere.rikkahub.R.drawable.aftab_profile
+                            else -> value.url
+                        }
                         AsyncImage(
-                            model = value.url,
+                            model = imageModel,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,

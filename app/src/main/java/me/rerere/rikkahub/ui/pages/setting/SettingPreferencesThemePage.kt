@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -37,7 +38,7 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {
@@ -78,6 +79,68 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_amoled_dark_mode_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_amoled_dark_mode_title)) },
                     )
+                }
+            }
+            item {
+                val display = settings.displaySetting
+                val currentStyle = me.rerere.rikkahub.ui.theme.LiveAnimeStyle.fromKey(display.liveAnimeStyle)
+                val currentQuality = me.rerere.rikkahub.ui.theme.LiveAnimeQuality.fromKey(display.liveAnimeQuality)
+                val runtimeConfig = me.rerere.rikkahub.ui.theme.LiveAnimeRuntimeConfig(
+                    enabled = display.liveAnimeEnabled,
+                    style = currentStyle,
+                    quality = currentQuality,
+                    animatedBorder = display.liveAnimeAnimatedBorder,
+                )
+                val pauseReason = me.rerere.rikkahub.ui.theme.rememberLiveAnimePauseReason(runtimeConfig)
+                CardGroup(title = { Text("Live Anime Engine") }) {
+                    switchItem(
+                        checked = display.liveAnimeEnabled,
+                        onCheckedChange = { enabled ->
+                            vm.updateSettings { latest ->
+                                latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeEnabled = enabled))
+                            }
+                        },
+                        headlineContent = { Text("Live Anime Engine") },
+                        supportingContent = {
+                            Text("Status: ${pauseReason.label}. Optional Canvas UI with 3 modes (capped at 30 FPS). Off restores the exact default UI.")
+                        },
+                    )
+                    if (display.liveAnimeEnabled) {
+                        item(
+                            onClick = {
+                                val entries = me.rerere.rikkahub.ui.theme.LiveAnimeStyle.entries
+                                val next = entries[(entries.indexOf(currentStyle) + 1) % entries.size]
+                                vm.updateSettings { latest ->
+                                    latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeStyle = next.key))
+                                }
+                            },
+                            headlineContent = { Text("Background style") },
+                            supportingContent = { Text("${currentStyle.label} — ${currentStyle.description} (tap to cycle)") },
+                        )
+                        item(
+                            onClick = {
+                                val entries = me.rerere.rikkahub.ui.theme.LiveAnimeQuality.entries
+                                val next = entries[(entries.indexOf(currentQuality) + 1) % entries.size]
+                                vm.updateSettings { latest ->
+                                    latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeQuality = next.key))
+                                }
+                            },
+                            headlineContent = { Text("Quality & frame cap") },
+                            supportingContent = {
+                                Text("${currentQuality.label} · ${pauseReason.label} · pauses off-screen, Battery Saver & reduced motion (tap to cycle)")
+                            },
+                        )
+                        switchItem(
+                            checked = display.liveAnimeAnimatedBorder,
+                            onCheckedChange = { enabled ->
+                                vm.updateSettings { latest ->
+                                    latest.copy(displaySetting = latest.displaySetting.copy(liveAnimeAnimatedBorder = enabled))
+                                }
+                            },
+                            headlineContent = { Text("Animated neon borders") },
+                            supportingContent = { Text("Glass cards with glowing border & press burst.") },
+                        )
+                    }
                 }
             }
         }

@@ -88,13 +88,13 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                 val id = item.itemIdOrCallId() ?: error("chunk id not found")
                 when (type) {
                     "function_call" -> {
-                        val callId = item["call_id"]?.jsonPrimitive?.contentOrNull ?: id
+                        val callId = item["call_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: id
                         state.toolCallIdsByItemId[id] = callId
                         outputIndex?.let { state.toolCallIdsByOutputIndex[it] = callId }
                         state.startTool(
                             id = callId,
                             name = item["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                            initialInput = item["arguments"]?.jsonPrimitive?.contentOrNull ?: "",
+                            initialInput = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(item["arguments"], json),
                         )
                     }
                     "function_call_output" -> functionCallOutput(item)
@@ -160,7 +160,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                     if (toolCallId !in state.toolIdsWithInput) {
                         addAll(state.toolDelta(
                             toolCallId,
-                            payload["arguments"]?.jsonPrimitive?.contentOrNull ?: "",
+                            me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(payload["arguments"], json),
                         ))
                     }
                     addAll(state.endTool(toolCallId))

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.model.Avatar
+
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
     withBuiltInDefaults().withoutInvalidReferences().withValuesInRange()
@@ -32,7 +34,21 @@ internal fun Settings.withBuiltInDefaults(): Settings {
         }
     }.toMutableList()
     // 内置助手可以删除，只在一个都不剩时补回，不按 id 逐个补齐
-    val assistants = this.assistants.ifEmpty { DEFAULT_ASSISTANTS }
+    val assistants = migrateLegacyAssistants(this.assistants.ifEmpty { DEFAULT_ASSISTANTS })
+    val newNickname = displaySetting.userNickname.ifBlank { DEFAULT_USER_NICKNAME }
+    val newAvatar = if (displaySetting.userAvatar is Avatar.Dummy) {
+        Avatar.Image(DEFAULT_USER_AVATAR_URI)
+    } else {
+        displaySetting.userAvatar
+    }
+    val updatedDisplay = if (newNickname != displaySetting.userNickname || newAvatar != displaySetting.userAvatar) {
+        displaySetting.copy(
+            userNickname = newNickname,
+            userAvatar = newAvatar,
+        )
+    } else {
+        displaySetting
+    }
     val ttsProviders = this.ttsProviders.ifEmpty { DEFAULT_TTS_PROVIDERS }.toMutableList()
     DEFAULT_TTS_PROVIDERS.forEach { defaultTTSProvider ->
         if (ttsProviders.none { provider -> provider.id == defaultTTSProvider.id }) {
@@ -42,8 +58,51 @@ internal fun Settings.withBuiltInDefaults(): Settings {
     return copy(
         providers = providers,
         assistants = assistants,
+        displaySetting = updatedDisplay,
         ttsProviders = ttsProviders,
     )
+}
+
+/**
+ * Safe upgrade migration for existing installs:
+ * - Upgrades ONLY untouched blank built-in `DEFAULT_ASSISTANT_ID` to `RUAK AGENT` (keeping any chosen model).
+ * - Removes untouched `LEGACY_BLANK_ASSISTANT_ID` ONLY when completely unmodified (blank name, Dummy avatar, exact old prompt or blank).
+ * - Never deletes or overwrites any assistant the user customized.
+ */
+internal fun migrateLegacyAssistants(existing: List<me.rerere.rikkahub.data.model.Assistant>): List<me.rerere.rikkahub.data.model.Assistant> {
+    if (existing.isEmpty()) return DEFAULT_ASSISTANTS
+    var changed = false
+    val upgraded = existing.map { assistant ->
+        val isUntouchedPrimaryBlank = assistant.id == DEFAULT_ASSISTANT_ID &&
+            assistant.name.isBlank() &&
+            assistant.systemPrompt.isBlank() &&
+            assistant.avatar is Avatar.Dummy
+        if (isUntouchedPrimaryBlank) {
+            changed = true
+            assistant.copy(
+                name = RUAK_AGENT_NAME,
+                avatar = Avatar.Image(RUAK_LOGO_AVATAR_URI),
+                useAssistantAvatar = true,
+                systemPrompt = RUAK_AGENT_SYSTEM_PROMPT,
+            )
+        } else {
+            assistant
+        }
+    }
+    val hasOtherAssistant = upgraded.any { it.id != LEGACY_BLANK_ASSISTANT_ID }
+    val filtered = if (!hasOtherAssistant) {
+        upgraded
+    } else {
+        upgraded.filterNot { assistant ->
+            val shouldRemove = assistant.id == LEGACY_BLANK_ASSISTANT_ID &&
+                assistant.name.isBlank() &&
+                assistant.avatar is Avatar.Dummy &&
+                (assistant.systemPrompt.isBlank() || assistant.systemPrompt.trim() == LEGACY_BLANK_ASSISTANT_PROMPT.trim())
+            if (shouldRemove) changed = true
+            shouldRemove
+        }
+    }
+    return if (changed) filtered else existing
 }
 
 // 去重并清理无效引用

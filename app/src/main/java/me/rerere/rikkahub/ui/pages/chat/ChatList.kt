@@ -359,8 +359,10 @@ private fun ChatListNormal(
                 items = conversation.messageNodes,
                 key = { index, item -> item.id },
             ) { index, node ->
+                val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
                 Column(
-                    modifier = if (index == lastMessageIndex) Modifier.chatAnchorMinHeight(lastNodeMinHeight) else Modifier,
+                    modifier = (if (index == lastMessageIndex) Modifier.chatAnchorMinHeight(lastNodeMinHeight) else Modifier)
+                        .then(if (liveAnimeOn) Modifier.animateItem() else Modifier),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ListSelectableItem(
@@ -417,6 +419,11 @@ private fun ChatListNormal(
                     }
                     // 加载行放在最后一条消息的 item 里，置顶补的空白才会在它下面，而不是把它挤到输入框上面
                     if (loading && index == lastMessageIndex) {
+                        if (liveAnimeOn) {
+                            me.rerere.rikkahub.ui.theme.LiveAnimeThinkingPulse(
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            )
+                        }
                         ChatLoadingIndicator(
                             processingStatus = processingStatus,
                             modifier = Modifier.align(Alignment.CenterHorizontally),

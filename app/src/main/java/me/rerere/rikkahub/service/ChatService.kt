@@ -29,6 +29,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
+import me.rerere.ai.agent.ProviderErrorClassifier
+import me.rerere.ai.agent.ProviderErrorKind
 import me.rerere.ai.agent.RetryAttempt
 import me.rerere.ai.agent.isAdmissionTimeout
 import me.rerere.ai.agent.runAgent
@@ -43,6 +45,9 @@ import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.agent.AgentRunStatus
+import me.rerere.rikkahub.data.agent.AgentRunStore
+import me.rerere.rikkahub.data.agent.SavedAgentRun
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
@@ -53,11 +58,15 @@ import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.ChatDraftStore
+import me.rerere.rikkahub.data.github.GitHubWipCheckpointer
+import me.rerere.rikkahub.data.github.WipCheckpointResult
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
@@ -130,6 +139,8 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val draftStore: ChatDraftStore,
+    private val agentRunStore: AgentRunStore,
+    private val wipCheckpointer: GitHubWipCheckpointer,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -227,6 +238,9 @@ class ChatService(
     fun cleanup() = runCatching { sessionManager.cleanup() }
 
     init {
+        appScope.launch(Dispatchers.IO) {
+            agentRunStore.recoverStaleRunningRuns()
+        }
         appScope.launch {
             backgroundShellManager.noticeEvents.collect { event ->
                 when (event) {
@@ -735,7 +749,11 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(
+            var activeModelOverride: Model? = null
+            var autoCompactedOnError = false
+            val triedModelIds = mutableSetOf<Uuid>()
+            val cid = conversationId.toString()
+            var turn: ChatTurnContext = requestFactory.createContext(
                 settings = settings,
                 conversation = conversation,
                 onSwitchGitHubBranch = { repo, newBranch, baseBranch ->
@@ -753,7 +771,35 @@ class ChatService(
                         }
                     }
                 },
+                onAutoCheckpoint = { reason ->
+                    val currentState = session.state.value
+                    val ghRepo = currentState.config?.githubRepo?.takeIf { it.isNotBlank() }
+                        ?: settings.gitHubConfig.activeRepo
+                    val ghBranch = currentState.config?.githubBranch?.takeIf { it.isNotBlank() }
+                        ?: settings.gitHubConfig.activeBranch
+                    val ghBase = currentState.config?.githubBaseBranch?.takeIf { it.isNotBlank() }
+                        ?: settings.gitHubConfig.activeBaseBranch
+                    triggerWipCheckpoint(session, ghRepo, ghBranch, ghBase, reason)
+                },
             )
+            triedModelIds.add(turn.model.id)
+            agentRunStore.update(cid) { existing ->
+                SavedAgentRun(
+                    conversationId = cid,
+                    status = AgentRunStatus.RUNNING,
+                    step = existing?.step ?: 0,
+                    modelId = turn.model.id.toString(),
+                    modelName = turn.model.displayName,
+                    repoFullName = turn.githubRepo,
+                    branch = turn.githubBranch,
+                    wipBranch = existing?.wipBranch,
+                    wipCommitSha = existing?.wipCommitSha,
+                    planItems = existing?.planItems.orEmpty(),
+                    recentActions = existing?.recentActions.orEmpty(),
+                    startedAtEpochMs = existing?.startedAtEpochMs?.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    completedSideEffects = existing?.completedSideEffects.orEmpty(),
+                )
+            }
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
@@ -765,7 +811,7 @@ class ChatService(
             // 上一段是压缩后新开的；摘要加系统提示词本身就超过阈值时再压也没用，这一轮不再压缩
             var afterCompression = false
             var compressionUseless = false
-            var lastCheckpoint = TimeSource.Monotonic.markNow()
+            var currentStep = agentRunStore.get(cid)?.step ?: 0
             try {
                 while (true) {
                     val replyNodeId = target.nodeId
@@ -786,40 +832,162 @@ class ChatService(
                             }
                             true
                         },
-                    )
-                    finishReason = null
-                    runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
-                        when (event) {
-                            is AgentEvent.MessageUpdated -> {
-                                // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
-                                session.processingStatus.value = null
-                                session.update { it.upsertMessage(replyNodeId, event.message) }
-                                session.replyMessageId.value = event.message.id
-                                // 通知等边缘副作用由 ChatNotificationManager 消费；
-                                // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
-                                appEventBus.tryEmit(
-                                    AppEvent.ChatGenerationUpdate(conversationId, event.message, senderName)
+                        skipAlreadyExecutedTool = { tool ->
+                            if (tool.toolName !in AgentRunStore.IDEMPOTENT_SIDE_EFFECT_TOOLS) {
+                                null
+                            } else {
+                                val cached = agentRunStore.findCompletedSideEffect(
+                                    conversationId = cid,
+                                    toolCallId = tool.toolCallId,
+                                    toolName = tool.toolName,
+                                    argsJson = tool.input,
                                 )
-                                // 平时等这一轮结束才落库，中途进程崩溃或被杀时整轮的操作都没了 (#2377)。
-                                // 工具执行完是完整的一步，只在这里存，不会把生成到一半的内容写进库
-                                if (event.message.endsWithExecutedTool() &&
-                                    lastCheckpoint.elapsedNow() >= TurnCheckpointInterval
-                                ) {
-                                    lastCheckpoint = TimeSource.Monotonic.markNow()
-                                    saveTurnCheckpoint(session)
+                                cached?.let {
+                                    listOf(UIMessagePart.Text(it.outputJson))
                                 }
                             }
+                        },
+                    )
+                    finishReason = null
+                    try {
+                        runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
+                            when (event) {
+                                is AgentEvent.MessageUpdated -> {
+                                    // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
+                                    session.processingStatus.value = null
+                                    session.update { it.upsertMessage(replyNodeId, event.message) }
+                                    session.replyMessageId.value = event.message.id
+                                    // 通知等边缘副作用由 ChatNotificationManager 消费；
+                                    // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
+                                    appEventBus.tryEmit(
+                                        AppEvent.ChatGenerationUpdate(conversationId, event.message, senderName)
+                                    )
+                                    val lastTool = event.message.parts.lastOrNull { it is UIMessagePart.Tool } as? UIMessagePart.Tool
+                                    val msgSteps = (event.message.stepCount ?: 0).coerceAtLeast(currentStep)
+                                    if (event.message.endsWithExecutedTool()) {
+                                        currentStep = msgSteps
+                                        saveTurnCheckpoint(session)
+                                        val actionLabel = lastTool?.toolName?.let { "Completed $it" }
+                                        agentRunStore.update(cid) { existing ->
+                                            val prev = existing ?: SavedAgentRun(conversationId = cid)
+                                            prev.copy(
+                                                status = AgentRunStatus.RUNNING,
+                                                step = currentStep,
+                                                lastToolName = lastTool?.toolName ?: prev.lastToolName,
+                                                totalTokensUsed = (event.message.usage?.totalTokens ?: 0).toLong().coerceAtLeast(prev.totalTokensUsed),
+                                                recentActions = if (actionLabel != null && prev.recentActions.lastOrNull() != actionLabel) {
+                                                    (prev.recentActions + actionLabel).takeLast(8)
+                                                } else {
+                                                    prev.recentActions
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
 
-                            is AgentEvent.Retrying -> {
-                                logRetry(event.attempt)
-                                session.processingStatus.value = retryStatus(event.attempt)
-                            }
+                                is AgentEvent.Retrying -> {
+                                    logRetry(event.attempt)
+                                    session.processingStatus.value = retryStatus(event.attempt)
+                                }
 
-                            is AgentEvent.Finished -> {
-                                Log.i(TAG, "runTurn: finished (${event.reason})")
-                                finishReason = event.reason
+                                is AgentEvent.Finished -> {
+                                    Log.i(TAG, "runTurn: finished (${event.reason})")
+                                    finishReason = event.reason
+                                }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        saveTurnCheckpoint(session)
+                        val classified = ProviderErrorClassifier.classify(e)
+                        val wip = triggerWipCheckpoint(
+                            session = session,
+                            repo = turn.githubRepo,
+                            branch = turn.githubBranch,
+                            baseBranch = turn.githubBaseBranch,
+                            reason = classified.kind.name.lowercase(),
+                        )
+                        if (classified.kind == ProviderErrorKind.CONTEXT_TOO_LONG && !autoCompactedOnError) {
+                            autoCompactedOnError = true
+                            session.processingStatus.value = "Context limit hit — compacting conversation..."
+                            if (compressMidTurn(session)) {
+                                postNotice(
+                                    conversationId,
+                                    "auto-compact",
+                                    UIMessagePart.Notice(
+                                        title = "Context compacted",
+                                        text = "History exceeded the model limit, so RUAK compacted older messages and resumed automatically.",
+                                    ),
+                                )
+                                target = replyTargetOf(session.state.value, regenerateNodeId = null)
+                                session.replyMessageId.value = target.continuedMessageId
+                                afterCompression = true
+                                continue
+                            }
+                        }
+                        if (classified.kind in setOf(
+                                ProviderErrorKind.RATE_LIMITED,
+                                ProviderErrorKind.QUOTA_EXHAUSTED,
+                                ProviderErrorKind.TIMEOUT,
+                                ProviderErrorKind.STREAM_INTERRUPTED,
+                            )
+                        ) {
+                            val nextFallback = settings.fallbackModelIds
+                                .firstOrNull { it !in triedModelIds }
+                                ?.let { settings.findModelById(it) }
+                                ?.takeIf { it.findProvider(settings.providers) != null }
+                            if (nextFallback != null) {
+                                triedModelIds.add(nextFallback.id)
+                                activeModelOverride = nextFallback
+                                turn = requestFactory.createContext(
+                                    settings = settings,
+                                    conversation = session.state.value,
+                                    modelOverride = nextFallback,
+                                    onAutoCheckpoint = { reason ->
+                                        triggerWipCheckpoint(session, turn.githubRepo, turn.githubBranch, turn.githubBaseBranch, reason)
+                                    },
+                                )
+                                senderName = if (turn.assistant.useAssistantAvatar) {
+                                    turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
+                                } else {
+                                    turn.model.displayName
+                                }
+                                target = replyTargetOf(session.state.value, regenerateNodeId = null)
+                                session.replyMessageId.value = target.continuedMessageId
+                                agentRunStore.update(cid) { existing ->
+                                    (existing ?: SavedAgentRun(conversationId = cid)).copy(
+                                        modelId = nextFallback.id.toString(),
+                                        modelName = nextFallback.displayName,
+                                        wipBranch = (wip as? WipCheckpointResult.Committed)?.branch ?: existing?.wipBranch,
+                                        wipCommitSha = (wip as? WipCheckpointResult.Committed)?.commitSha ?: existing?.wipCommitSha,
+                                    )
+                                }
+                                postNotice(
+                                    conversationId,
+                                    "fallback-${nextFallback.id}",
+                                    UIMessagePart.Notice(
+                                        title = "Switched to fallback model",
+                                        text = "${classified.userTitle} — saved checkpoint and switched to ${nextFallback.displayName}.",
+                                    ),
+                                )
+                                continue
+                            }
+                        }
+                        agentRunStore.update(cid) { existing ->
+                            (existing ?: SavedAgentRun(conversationId = cid)).copy(
+                                status = AgentRunStatus.FAILED,
+                                step = currentStep,
+                                lastErrorKind = classified.kind.name,
+                                lastErrorTitle = classified.userTitle,
+                                lastErrorMessage = classified.userMessage,
+                                suggestCompact = classified.suggestCompact,
+                                suggestSwitchModel = classified.suggestSwitchModel,
+                                wipBranch = (wip as? WipCheckpointResult.Committed)?.branch ?: existing?.wipBranch,
+                                wipCommitSha = (wip as? WipCheckpointResult.Committed)?.commitSha ?: existing?.wipCommitSha,
+                            )
+                        }
+                        throw e
                     }
                     if (finishReason != AgentFinishReason.Paused) break
 
@@ -831,67 +999,257 @@ class ChatService(
             } finally {
                 withContext(NonCancellable) {
                     session.processingStatus.value = null
-                    // 可能被取消了，或者意外结束，兜底保存
-                    val finished = session.finishGeneration()
-                    // 生成结束：取消 Live Update 通知，后台时发送完成通知
+                    // Always finalize session state and cancel ongoing live update notification first.
+                    session.finishGeneration()
                     appEventBus.emit(
                         AppEvent.ChatGenerationEnded(
                             conversationId = conversationId,
                             senderName = senderName,
-                            contentPreview = finished.currentMessages.lastOrNull()
-                                ?.toText()?.take(50)?.trim() ?: "",
+                            contentPreview = null,
                         )
                     )
                 }
             }
 
             val reason = checkNotNull(finishReason)
+            when (reason) {
+                is AgentFinishReason.Completed -> {
+                    agentRunStore.update(cid) { existing ->
+                        (existing ?: SavedAgentRun(conversationId = cid)).copy(
+                            status = AgentRunStatus.COMPLETED,
+                            step = currentStep,
+                            lastErrorKind = null,
+                            lastErrorTitle = null,
+                            lastErrorMessage = null,
+                            suggestCompact = false,
+                            suggestSwitchModel = false,
+                        )
+                    }
+                    val preview = session.state.value.currentMessages.lastOrNull()
+                        ?.toText()?.take(120)?.trim()?.ifBlank { "Task completed." } ?: "Task completed."
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = preview,
+                            outcome = AppEvent.ChatGenerationEndOutcome.COMPLETED,
+                        )
+                    )
+                }
+                is AgentFinishReason.AwaitingApproval -> {
+                    agentRunStore.update(cid) { existing ->
+                        (existing ?: SavedAgentRun(conversationId = cid)).copy(
+                            status = AgentRunStatus.AWAITING_APPROVAL,
+                            step = currentStep,
+                            lastErrorTitle = "Waiting for approval",
+                            lastErrorMessage = "Approve or deny the pending tool action to continue.",
+                            suggestSwitchModel = false,
+                        )
+                    }
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = "Approve or deny the pending tool action to continue.",
+                            outcome = AppEvent.ChatGenerationEndOutcome.AWAITING_APPROVAL,
+                            detailTitle = "Approval needed",
+                        )
+                    )
+                }
+                is AgentFinishReason.Paused, AgentFinishReason.StepLimitReached -> {
+                    val pausedTitle = if (reason is AgentFinishReason.StepLimitReached) "Step limit reached" else "Run paused"
+                    val pausedBody = "Progress is saved — tap Resume to continue."
+                    agentRunStore.update(cid) { existing ->
+                        (existing ?: SavedAgentRun(conversationId = cid)).copy(
+                            status = AgentRunStatus.PAUSED,
+                            step = currentStep,
+                            lastErrorTitle = pausedTitle,
+                            lastErrorMessage = pausedBody,
+                            suggestSwitchModel = false,
+                        )
+                    }
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = pausedBody,
+                            outcome = AppEvent.ChatGenerationEndOutcome.PAUSED,
+                            detailTitle = pausedTitle,
+                        )
+                    )
+                }
+                is AgentFinishReason.ToolCallFailed -> {
+                    val wip = triggerWipCheckpoint(session, turn.githubRepo, turn.githubBranch, turn.githubBaseBranch, "tool-call-failed")
+                    val friendly = "Model failed to call '${reason.toolName}' cleanly after ${reason.attempts} attempts (${reason.reason.take(180)}). Progress is saved — tap Retry or Switch model."
+                    agentRunStore.update(cid) { existing ->
+                        (existing ?: SavedAgentRun(conversationId = cid)).copy(
+                            status = AgentRunStatus.FAILED,
+                            step = currentStep,
+                            lastToolName = reason.toolName,
+                            lastErrorKind = "TOOL_CALL_FAILED",
+                            lastErrorTitle = "Tool call could not execute",
+                            lastErrorMessage = friendly,
+                            suggestSwitchModel = true,
+                            wipBranch = (wip as? WipCheckpointResult.Committed)?.branch ?: existing?.wipBranch,
+                            wipCommitSha = (wip as? WipCheckpointResult.Committed)?.commitSha ?: existing?.wipCommitSha,
+                        )
+                    }
+                    addError(
+                        IllegalStateException(friendly),
+                        conversationId,
+                        title = "Tool call could not execute",
+                    )
+                    appEventBus.tryEmit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = friendly.take(160),
+                            outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                            detailTitle = "Tool call could not execute",
+                        )
+                    )
+                }
+            }
             // 等待审批时这一轮还没结束，标题、建议和记忆整理等审批之后再做
-            if (reason !is AgentFinishReason.AwaitingApproval) {
+            if (reason !is AgentFinishReason.AwaitingApproval && reason !is AgentFinishReason.ToolCallFailed) {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
                 if (turn.assistant.enableMemory) memoryConsolidationScheduler.onTurnFinished(session.state.value)
             }
             return TurnResult.Finished(reason)
         } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                val ghConfig = settingsStore.awaitLoaded().gitHubConfig
+                val cur = session.state.value
+                val wip = triggerWipCheckpoint(
+                    session = session,
+                    repo = cur.config?.githubRepo?.takeIf { it.isNotBlank() } ?: ghConfig.activeRepo,
+                    branch = cur.config?.githubBranch?.takeIf { it.isNotBlank() } ?: ghConfig.activeBranch,
+                    baseBranch = cur.config?.githubBaseBranch?.takeIf { it.isNotBlank() } ?: ghConfig.activeBaseBranch,
+                    reason = "stopped",
+                )
+                agentRunStore.update(conversationId.toString()) { existing ->
+                    (existing ?: SavedAgentRun(conversationId = conversationId.toString())).copy(
+                        status = AgentRunStatus.STOPPED,
+                        lastErrorTitle = "Run stopped",
+                        lastErrorMessage = "Work is saved — tap Resume anytime to pick up where you left off.",
+                        wipBranch = (wip as? WipCheckpointResult.Committed)?.branch ?: existing?.wipBranch,
+                        wipCommitSha = (wip as? WipCheckpointResult.Committed)?.commitSha ?: existing?.wipCommitSha,
+                    )
+                }
+            }
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             throw e
         } catch (e: InvalidMcpServerNamesException) {
+            val message = context.getString(R.string.error_mcp_invalid_server_name, e.names.joinToString(", "))
             session.inbox.pause()
             addError(
-                error = IllegalStateException(
-                    context.getString(R.string.error_mcp_invalid_server_name, e.names.joinToString(", "))
-                ),
+                error = IllegalStateException(message),
                 conversationId = conversationId,
+            )
+            appEventBus.tryEmit(
+                AppEvent.ChatGenerationEnded(
+                    conversationId = conversationId,
+                    senderName = senderName,
+                    contentPreview = message,
+                    outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                    detailTitle = "MCP server error",
+                )
             )
             return TurnResult.Failed
         } catch (e: Exception) {
-            // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
-            appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
+            val classified = ProviderErrorClassifier.classify(e)
             e.printStackTrace()
-            addError(e, conversationId, title = context.getString(R.string.error_title_generation))
+            addError(
+                IllegalStateException(classified.userMessage, e),
+                conversationId,
+                title = classified.userTitle,
+            )
+            appEventBus.tryEmit(
+                AppEvent.ChatGenerationEnded(
+                    conversationId = conversationId,
+                    senderName = senderName,
+                    contentPreview = classified.userMessage.take(160),
+                    outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                    detailTitle = classified.userTitle,
+                )
+            )
             Logging.log(TAG, "runTurn: $e")
             Logging.log(TAG, e.stackTraceToString())
             return TurnResult.Failed
         } catch (e: OutOfMemoryError) {
-            // 组装请求体时一次性分配上百 MB（多张大图的 base64）会 OOM。它不是 Exception，
-            // 不接住就只会落到 AppScope 打日志，界面看不到任何错误 (#2365)。
-            // 抛出后那块大分配已随栈展开释放，可以继续运行
-            appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            val message = "Out of memory while building the request. The conversation likely contains too many " +
+                "or too large images; remove some of them or start a new conversation."
             session.inbox.pause()
             Log.e(TAG, "runTurn: out of memory", e)
             Logging.log(TAG, "runTurn: $e")
             addError(
-                IllegalStateException(
-                    "Out of memory while building the request. The conversation likely contains too many " +
-                        "or too large images; remove some of them or start a new conversation.",
-                    e
-                ),
+                IllegalStateException(message, e),
                 conversationId,
                 title = context.getString(R.string.error_title_generation)
             )
+            appEventBus.tryEmit(
+                AppEvent.ChatGenerationEnded(
+                    conversationId = conversationId,
+                    senderName = senderName,
+                    contentPreview = message,
+                    outcome = AppEvent.ChatGenerationEndOutcome.FAILED,
+                    detailTitle = context.getString(R.string.error_title_generation),
+                )
+            )
             return TurnResult.Failed
+        }
+    }
+
+    private suspend fun triggerWipCheckpoint(
+        session: ConversationSession,
+        repo: String?,
+        branch: String?,
+        baseBranch: String?,
+        reason: String,
+    ): WipCheckpointResult? {
+        if (repo.isNullOrBlank() || branch.isNullOrBlank()) return null
+        return runCatching {
+            val config = settingsStore.awaitLoaded().gitHubConfig
+            val result = wipCheckpointer.checkpoint(
+                config = config,
+                conversationId = session.id.toString(),
+                repoFullName = repo,
+                sourceBranch = branch,
+                defaultBranch = baseBranch,
+                reason = reason,
+            )
+            if (result is WipCheckpointResult.Committed) {
+                agentRunStore.update(session.id.toString()) { existing ->
+                    (existing ?: SavedAgentRun(conversationId = session.id.toString())).copy(
+                        wipBranch = result.branch,
+                        wipCommitSha = result.commitSha,
+                    )
+                }
+            }
+            result
+        }.getOrNull()
+    }
+
+    /** Resumes an interrupted, paused, stopped, or failed run from its saved conversation state. */
+    fun resumeAgentRun(conversationId: Uuid) {
+        val session = sessionManager.getOrCreate(conversationId)
+        synchronized(session) {
+            if (session.getJob()?.isActive == true) return
+            val job = launchGenerationJob(conversationId = conversationId, keepAliveInBackground = true) {
+                try {
+                    ensureInitialized(session)
+                    finishInterruptedPendingTools(session)
+                    runTurn(session)
+                    _generationDoneFlow.emit(conversationId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    reportFailure(session, e, R.string.error_title_generation)
+                }
+            }
+            session.setJob(job)
         }
     }
 

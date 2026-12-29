@@ -181,6 +181,13 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // Auto compression
         plain(ENABLE_AUTO_COMPRESS, Settings::enableAutoCompress) { copy(enableAutoCompress = it) },
         plain(AUTO_COMPRESS_THRESHOLD, Settings::autoCompressThreshold) { copy(autoCompressThreshold = it) },
+        json(FALLBACK_MODEL_IDS, Settings::fallbackModelIds) { copy(fallbackModelIds = it) },
+        plain(TOKEN_BUDGET_PER_CONVERSATION, Settings::tokenBudgetPerConversation) {
+            copy(tokenBudgetPerConversation = it)
+        },
+        plain(COST_BUDGET_USD_PER_CONVERSATION, Settings::costBudgetUsdPerConversation) {
+            copy(costBudgetUsdPerConversation = it)
+        },
 
         // Providers (encrypted at rest: API keys, OAuth tokens, custom headers, private keys)
         encryptedJson(PROVIDERS, Settings::providers) { copy(providers = it) },

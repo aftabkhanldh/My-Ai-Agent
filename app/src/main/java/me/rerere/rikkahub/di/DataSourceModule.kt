@@ -344,7 +344,22 @@ val dataSourceModule = module {
     }
 
     single {
-        me.rerere.rikkahub.data.github.GitHubStagingStore()
+        me.rerere.rikkahub.data.github.GitHubStagingStore(
+            persistenceDir = java.io.File(get<android.content.Context>().filesDir, "github_staging"),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.github.GitHubWipCheckpointer(
+            gitHubClient = get(),
+            stagingStore = get(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.agent.AgentRunStore(
+            persistenceDir = java.io.File(get<android.content.Context>().filesDir, "agent_runs"),
+        )
     }
 
     single {

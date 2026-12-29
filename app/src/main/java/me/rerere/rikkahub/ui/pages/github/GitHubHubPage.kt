@@ -22,6 +22,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -92,7 +93,7 @@ fun GitHubHubPage() {
     var showActionsSheet by rememberSaveable { mutableStateOf(false) }
     var showCodespaceSheet by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("GitHub") },
@@ -267,26 +268,35 @@ fun GitHubHubPage() {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
+                                    val isAuto = config.parsedApprovalMode == me.rerere.rikkahub.data.github.GitHubApprovalMode.AUTO
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Auto-Commit on Feature Branches", style = MaterialTheme.typography.bodyMedium)
                                         Text(
-                                            if (config.autoCommitFeatureBranches) {
-                                                "ON: AI auto-commits on non-protected branches (main/master & secrets stay hard-blocked)"
+                                            if (isAuto) "Approval Mode: Auto (Default)" else "Approval Mode: Ask",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        Text(
+                                            if (isAuto) {
+                                                "No prompts for read, edit, feature-branch commit/push, PR, or workflow runs. Always confirms: merge, revert, delete, secrets, workflows, settings & releases."
                                             } else {
-                                                "OFF (Safe Diff): You preview and tap Approve & Commit before pushing"
+                                                "Ask mode: prompts before branch creation, commits, PRs, workflow triggers, and all protected actions."
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     Switch(
-                                        checked = config.autoCommitFeatureBranches,
-                                        onCheckedChange = { enabled ->
+                                        checked = isAuto,
+                                        onCheckedChange = { autoEnabled ->
                                             scope.launch {
                                                 settingsStore.update { current ->
                                                     current.copy(
                                                         gitHubConfig = current.gitHubConfig.copy(
-                                                            autoCommitFeatureBranches = enabled
+                                                            approvalMode = if (autoEnabled) {
+                                                                me.rerere.rikkahub.data.github.GitHubConfig.APPROVAL_MODE_AUTO
+                                                            } else {
+                                                                me.rerere.rikkahub.data.github.GitHubConfig.APPROVAL_MODE_ASK
+                                                            },
+                                                            autoCommitFeatureBranches = autoEnabled,
                                                         )
                                                     )
                                                 }
@@ -330,6 +340,12 @@ fun GitHubHubPage() {
                                 leadingContent = { CardGroupIcon(HugeIcons.Play) },
                                 headlineContent = { Text("GitHub Actions Runs") },
                                 supportingContent = { Text("Inspect workflow runs, failed jobs, and redacted logs") },
+                            )
+                            item(
+                                onClick = { navController.navigate(Screen.SettingPreferencesNotification) },
+                                leadingContent = { CardGroupIcon(HugeIcons.Settings03) },
+                                headlineContent = { Text("Background & Floating Permissions") },
+                                supportingContent = { Text("Notifications, floating status bubble, battery optimisation & MIUI Autostart") },
                             )
                             item(
                                 onClick = { context.openUrl("https://github.com/$activeRepo") },

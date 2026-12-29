@@ -82,12 +82,12 @@ internal class GoogleStreamDecoder(
         }
         part.containsKey("functionCall") -> {
             val functionCall = part["functionCall"]!!.jsonObject
-            val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull
+            val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: "$responseId:tool-${++toolSequence}"
             UIMessagePart.Tool(
                 toolCallId = toolCallId,
                 toolName = functionCall["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                input = functionCall["args"]?.let(json::encodeToString) ?: "",
+                input = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(functionCall["args"], json),
                 output = emptyList(),
                 metadata = GoogleThoughtMetadata(
                     thoughtSignature = part["thoughtSignature"]?.jsonPrimitive?.contentOrNull,

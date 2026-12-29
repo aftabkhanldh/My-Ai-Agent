@@ -1,17 +1,24 @@
 package me.rerere.rikkahub.ui.components.nav
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +47,12 @@ import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Settings03
+import me.rerere.rikkahub.ui.theme.LiveAnimePolicy
+import me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig
+import me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled
+import me.rerere.rikkahub.ui.theme.liveAnimeBorder
+import me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor
+import me.rerere.rikkahub.ui.theme.ruakPressGlow
 
 enum class RuakTab(
     val label: String,
@@ -58,6 +71,126 @@ fun RuakBottomBar(
     onSelect: (RuakTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val liveAnimeEnabled = LocalLiveAnimeEnabled.current
+    val liveAnimeConfig = LocalLiveAnimeConfig.current
+
+    if (liveAnimeEnabled) {
+        val palette = LiveAnimePolicy.paletteFor(liveAnimeConfig.style)
+        val dockShape = RoundedCornerShape(28.dp)
+        val selectedIndex = RuakTab.entries.indexOf(selectedTab).coerceAtLeast(0)
+
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .clip(dockShape)
+                    .background(ruakGlassSurfaceColor(0.62f))
+                    .liveAnimeBorder(
+                        enabled = true,
+                        animated = liveAnimeConfig.animatedBorder,
+                        shape = dockShape,
+                    )
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            ) {
+                val tabWidth = maxWidth / RuakTab.entries.size
+                val indicatorX by animateDpAsState(
+                    targetValue = tabWidth * selectedIndex,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                    label = "floating_dock_indicator",
+                )
+                // Sliding glowing active indicator pill.
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorX)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .padding(horizontal = 3.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(palette.primary.copy(alpha = 0.18f))
+                        .liveAnimeBorder(
+                            enabled = true,
+                            animated = liveAnimeConfig.animatedBorder,
+                            shape = RoundedCornerShape(22.dp),
+                        ),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RuakTab.entries.forEach { tab ->
+                        val selected = tab == selectedTab
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.15f else 0.96f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                            label = "dock_scale_${tab.name}",
+                        )
+                        val tint by animateColorAsState(
+                            targetValue = if (selected) palette.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "dock_tint_${tab.name}",
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(22.dp))
+                                .ruakPressGlow(
+                                    interactionSource = interactionSource,
+                                    enabled = true,
+                                    cornerRadiusDp = 22f,
+                                )
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = { onSelect(tab) },
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                            )
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = tint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Exact original OFF-mode bottom bar.
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp,

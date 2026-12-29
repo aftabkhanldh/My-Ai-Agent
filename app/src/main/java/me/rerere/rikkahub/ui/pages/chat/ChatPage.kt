@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
@@ -35,6 +38,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,6 +49,11 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -419,12 +428,15 @@ private fun ChatPageContent(
         previewMode = false
     }
 
+    val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
     Surface(
-        color = MaterialTheme.colorScheme.background,
+        color = if (liveAnimeOn) Color.Transparent else MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize()
     ) {
-        AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
-        Scaffold(
+        if (!liveAnimeOn) {
+            AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
+        }
+        RuakScaffold(
             topBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopBar(
@@ -501,6 +513,29 @@ private fun ChatPageContent(
                 val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
                 val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
                 var showBackgroundTasks by remember { mutableStateOf(false) }
+                val agentRunStore: me.rerere.rikkahub.data.agent.AgentRunStore = koinInject()
+                val chatService: me.rerere.rikkahub.service.ChatService = koinInject()
+                val usageRecordDao: me.rerere.rikkahub.data.db.dao.UsageRecordDAO = koinInject()
+                val savedRun by agentRunStore.observe(conversation.id.toString()).collectAsStateWithLifecycle()
+                var usageSnapshot by remember(conversation.id) {
+                    mutableStateOf(me.rerere.rikkahub.data.usage.ConversationUsageSnapshot())
+                }
+                var showSwitchModelDialog by remember { mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(
+                    conversation.id,
+                    loadingJob,
+                    setting.tokenBudgetPerConversation,
+                    setting.costBudgetUsdPerConversation,
+                ) {
+                    val totals = runCatching {
+                        usageRecordDao.getConversationTotals(conversation.id.toString())
+                    }.getOrNull() ?: me.rerere.rikkahub.data.db.dao.UsageTotals()
+                    usageSnapshot = me.rerere.rikkahub.data.usage.ConversationUsageSnapshot.fromTotals(
+                        totals = totals,
+                        tokenBudget = setting.tokenBudgetPerConversation,
+                        costBudgetUsd = setting.costBudgetUsdPerConversation,
+                    )
+                }
                 if (showBackgroundTasks) {
                     BackgroundTasksSheet(
                         tasks = backgroundTasks,
@@ -508,7 +543,128 @@ private fun ChatPageContent(
                         onDismiss = { showBackgroundTasks = false },
                     )
                 }
-                ChatInput(
+                if (showSwitchModelDialog) {
+                    val allModels = remember(setting.providers) {
+                        setting.providers.filter { it.enabled }.flatMap { p -> p.models.map { m -> p.name to m } }
+                    }
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showSwitchModelDialog = false },
+                        title = { Text("Switch Model & Fallback Order") },
+                        text = {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Tap a model to switch now, or toggle Fallback to try it automatically on quota/429/timeout.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                allModels.forEach { (providerName, model) ->
+                                    val fallbackIdx = setting.fallbackModelIds.indexOf(model.id)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                vm.setChatModel(model)
+                                                showSwitchModelDialog = false
+                                                toaster.show("Switched to ${model.displayName}", type = ToastType.Info)
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(model.displayName, style = MaterialTheme.typography.bodyMedium)
+                                            Text(providerName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    settingsStore.update { cur ->
+                                                        val next = cur.fallbackModelIds.toMutableList()
+                                                        if (model.id in next) next.remove(model.id) else next.add(model.id)
+                                                        cur.copy(fallbackModelIds = next)
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Text(if (fallbackIdx >= 0) "Fallback #${fallbackIdx + 1}" else "+ Fallback")
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { showSwitchModelDialog = false }) {
+                                Text("Done")
+                            }
+                        },
+                    )
+                }
+                Column {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val apkPath = savedRun?.downloadedApkPath
+                    val apkFile = remember(apkPath) { apkPath?.let { java.io.File(it) }?.takeIf { it.exists() } }
+                    me.rerere.rikkahub.ui.components.agent.AgentPlanAndArtifactBar(
+                        planItems = savedRun?.planItems.orEmpty(),
+                        downloadedApkName = apkFile?.name,
+                        onInstallApk = {
+                            if (apkFile != null) {
+                                when (val res = me.rerere.rikkahub.data.github.ApkInstaller.launchInstall(context, apkFile)) {
+                                    is me.rerere.rikkahub.data.github.ApkInstallLaunchResult.LaunchedInstaller ->
+                                        toaster.show("Opening installer for ${apkFile.name}", type = ToastType.Info)
+                                    is me.rerere.rikkahub.data.github.ApkInstallLaunchResult.NeedsInstallPermission ->
+                                        toaster.show("Allow 'Install unknown apps', then tap Install again.", type = ToastType.Warning)
+                                    is me.rerere.rikkahub.data.github.ApkInstallLaunchResult.Failed ->
+                                        toaster.show(res.message, type = ToastType.Error)
+                                }
+                            }
+                        },
+                        onDismissApk = {
+                            agentRunStore.update(conversation.id.toString()) { existing ->
+                                (existing ?: me.rerere.rikkahub.data.agent.SavedAgentRun(conversationId = conversation.id.toString()))
+                                    .copy(downloadedApkPath = null)
+                            }
+                        },
+                    )
+                    me.rerere.rikkahub.ui.components.agent.ConversationUsageBar(
+                        snapshot = usageSnapshot,
+                        onUpdateBudget = { tokenBudget, costBudgetUsd ->
+                            scope.launch {
+                                settingsStore.update { cur ->
+                                    cur.copy(
+                                        tokenBudgetPerConversation = tokenBudget,
+                                        costBudgetUsdPerConversation = costBudgetUsd,
+                                    )
+                                }
+                                toaster.show("Usage budget updated", type = ToastType.Success)
+                            }
+                        },
+                    )
+                    val recoverableRun = savedRun?.takeIf {
+                        loadingJob == null && it.status in setOf(
+                            me.rerere.rikkahub.data.agent.AgentRunStatus.PAUSED,
+                            me.rerere.rikkahub.data.agent.AgentRunStatus.STOPPED,
+                            me.rerere.rikkahub.data.agent.AgentRunStatus.FAILED,
+                        )
+                    }
+                    if (recoverableRun != null) {
+                        me.rerere.rikkahub.ui.components.agent.AgentRecoveryBanner(
+                            run = recoverableRun,
+                            onResume = { chatService.resumeAgentRun(conversation.id) },
+                            onSwitchModel = { showSwitchModelDialog = true },
+                            onDismiss = { agentRunStore.clear(conversation.id.toString()) },
+                        )
+                    }
+                    if (loadingJob != null && me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current) {
+                        AgentHudStrip(
+                            step = savedRun?.step ?: 1,
+                            toolName = savedRun?.lastToolName ?: processingStatus ?: "Thinking…",
+                            startedAtMs = savedRun?.startedAtEpochMs ?: 0L,
+                        )
+                    }
+                    ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
                     onStopVoiceMode = vm.voiceSession::stop,
@@ -563,6 +719,7 @@ private fun ChatPageContent(
                         showFilesSheet = true
                     },
                 )
+                }
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
@@ -827,10 +984,7 @@ private fun ChatFilesPickerSheet(
             onPickAudio = attachmentPickerActions.onPickAudio,
             onPickFile = attachmentPickerActions.onPickFile,
             onSketch = attachmentPickerActions.onSketch,
-            onStartVoiceMode = if (
-                setting.getSelectedASRProvider()?.supportsServerVadVoiceMode == true &&
-                voiceState.phase == VoicePhase.Off
-            ) {
+            onStartVoiceMode = if (voiceState.phase == VoicePhase.Off) {
                 {
                     dismissAll()
                     focusManager.clearFocus(force = true)
@@ -1322,3 +1476,99 @@ private fun formatCompactTokens(tokens: Long): String = when {
     tokens >= 1_000L -> "%.1fK".format(tokens / 1_000.0)
     else -> tokens.toString()
 }
+
+@Composable
+private fun AgentHudStrip(
+    step: Int,
+    toolName: String,
+    startedAtMs: Long,
+) {
+    val config = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
+    val palette = me.rerere.rikkahub.ui.theme.LiveAnimePolicy.paletteFor(config.style)
+    var nowMs by remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+    val originMs = remember(startedAtMs) { if (startedAtMs > 0L) startedAtMs else System.currentTimeMillis() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+    val elapsedSec = ((nowMs - originMs) / 1000L).coerceAtLeast(0L)
+    val timerText = "%02d:%02d".format(elapsedSec / 60L, elapsedSec % 60L)
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "hud_scan")
+    val scanPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+        ),
+        label = "hud_scan_phase",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .clip(shape)
+            .background(me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.68f))
+            .border(1.dp, palette.primary.copy(alpha = 0.58f), shape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(palette.primary),
+            )
+            Text(
+                text = "STEP ${step.coerceAtLeast(1)}",
+                color = palette.primary,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            )
+            Text(
+                text = toolName,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = timerText,
+                color = palette.secondary,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            )
+        }
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(2.dp),
+        ) {
+            val barW = size.width * 0.28f
+            val x = (size.width + barW) * scanPhase - barW
+            val left = x.coerceAtLeast(0f)
+            val width = (x + barW).coerceAtMost(size.width) - left
+            if (width > 0f) {
+                drawRect(
+                    color = palette.primary,
+                    topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
+                    size = androidx.compose.ui.geometry.Size(width, size.height),
+                )
+            }
+        }
+    }
+}
+

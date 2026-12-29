@@ -60,7 +60,7 @@
   <string name="assistant_page_current_assistant">Текущий ассистент</string>
   <string name="assistant_page_custom_bodies">Пользовательский контекст</string>
   <string name="assistant_page_custom_headers">Пользовательские заголовки</string>
-  <string name="assistant_page_default_assistant">Ассистент по умолчанию</string>
+  <string name="assistant_page_default_assistant">RUAK AGENT</string>
   <string name="assistant_page_delete">Удалить</string>
   <string name="assistant_page_delete_body">Удалить текст</string>
   <string name="assistant_page_delete_dialog_text">Вы уверены, что хотите удалить этого ассистента? Это действие нельзя отменить.</string>
@@ -532,7 +532,7 @@
   <string name="safe_mode_copy">Копировать</string>
   <string name="safe_mode_crash_report">Отчёт о сбое</string>
   <string name="safe_mode_current_assistant">Текущий ассистент: %s</string>
-  <string name="safe_mode_default_assistant">Ассистент по умолчанию</string>
+  <string name="safe_mode_default_assistant">RUAK AGENT</string>
   <string name="safe_mode_description">При последнем запуске приложение завершилось с ошибкой.</string>
   <string name="safe_mode_switch_assistant">Переключить помощника</string>
   <string name="safe_mode_title">Безопасный режим</string>

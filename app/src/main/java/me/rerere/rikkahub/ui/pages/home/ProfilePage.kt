@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -84,7 +85,7 @@ fun ProfilePage(vm: ProfileVM = koinViewModel()) {
         onUpdateDisplaySetting { it.copy(userNickname = nickname) }
     }
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             TopAppBar(
                 title = {},

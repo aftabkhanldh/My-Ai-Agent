@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -177,7 +178,7 @@ class SafeModeActivity : ComponentActivity() {
                     }
                 }
 
-                Scaffold(
+                RuakScaffold(
                     modifier = Modifier.fillMaxSize(),
                     topBar = {
                         TopAppBar(title = { Text(stringResource(R.string.safe_mode_title)) })

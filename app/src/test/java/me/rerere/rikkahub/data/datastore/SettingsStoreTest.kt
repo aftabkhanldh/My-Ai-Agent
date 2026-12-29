@@ -175,11 +175,12 @@ class SettingsStoreTest {
 
     @Test
     fun `update issued before settings are loaded is applied on top of the stored settings`() = runBlocking {
-        open().store.update { it.copy(titlePrompt = "custom") }
+        val customAssistant = me.rerere.rikkahub.data.model.Assistant(name = "Custom Helper")
+        open().store.update { it.copy(titlePrompt = "custom", assistants = it.assistants + customAssistant) }
 
         val gate = CompletableDeferred<Unit>()
         val store = open(loadGate = gate).store
-        val assistantId = DEFAULT_ASSISTANTS.last().id
+        val assistantId = customAssistant.id
         val update = launch(start = CoroutineStart.UNDISPATCHED) { store.selectAssistant(assistantId) }
         val loadedBeforeGate = !store.settingsFlow.value.init
         gate.complete(Unit)
@@ -206,8 +207,10 @@ class SettingsStoreTest {
     @Test
     fun `a deleted built-in assistant stays deleted and the selection moves to a remaining one`() = runBlocking {
         val store = open().store
-        val (removed, kept) = DEFAULT_ASSISTANTS
+        val removed = DEFAULT_ASSISTANTS.first()
+        val kept = me.rerere.rikkahub.data.model.Assistant(name = "Custom Helper")
         store.awaitLoaded()
+        store.update { settings -> settings.copy(assistants = settings.assistants + kept) }
         store.selectAssistant(removed.id)
 
         store.update { settings -> settings.copy(assistants = settings.assistants.filter { it.id != removed.id }) }

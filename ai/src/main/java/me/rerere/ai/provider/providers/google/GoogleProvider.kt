@@ -625,12 +625,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
             jsonObject.containsKey("functionCall") -> {
                 val functionCall = jsonObject["functionCall"]!!.jsonObject
-                val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull
+                val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     ?: Uuid.random().toString()
                 UIMessagePart.Tool(
                     toolCallId = toolCallId,
-                    toolName = functionCall["name"]!!.jsonPrimitive.content,
-                    input = json.encodeToString(functionCall["args"]),
+                    toolName = functionCall["name"]?.jsonPrimitive?.contentOrNull ?: "",
+                    input = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(functionCall["args"], json),
                     output = emptyList(),
                     metadata = GoogleThoughtMetadata(
                         thoughtSignature = jsonObject["thoughtSignature"]?.jsonPrimitive?.contentOrNull,

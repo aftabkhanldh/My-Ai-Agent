@@ -34,6 +34,11 @@ class NotificationConfig {
 
     // 默认通知效果
     var useDefaults: Boolean = false
+
+    // Optional chronometer and action buttons (e.g. Stop action for background agent runs)
+    var usesChronometer: Boolean = false
+    var whenEpochMs: Long? = null
+    val actions: MutableList<NotificationCompat.Action> = mutableListOf()
 }
 
 object NotificationUtil {
@@ -42,6 +47,9 @@ object NotificationUtil {
      * 检查是否有通知权限
      */
     fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
         return ActivityCompat.checkSelfPermission(
             context,
             Manifest.permission.POST_NOTIFICATIONS
@@ -95,6 +103,15 @@ object NotificationUtil {
             config.subText?.let { setSubText(it) }
             config.category?.let { setCategory(it) }
             config.contentIntent?.let { setContentIntent(it) }
+
+            config.whenEpochMs?.let {
+                setWhen(it)
+                setShowWhen(true)
+            }
+            if (config.usesChronometer) {
+                setUsesChronometer(true)
+            }
+            config.actions.forEach { addAction(it) }
 
             if (config.useBigTextStyle) {
                 setStyle(NotificationCompat.BigTextStyle().bigText(config.content))

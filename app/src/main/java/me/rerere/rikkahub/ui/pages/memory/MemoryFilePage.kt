@@ -26,6 +26,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -137,7 +138,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
     // 编辑已有文件时，返回是放弃修改回到详情，而不是离开页面
     BackHandler(enabled = editing && !isNew) { editing = false }
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {

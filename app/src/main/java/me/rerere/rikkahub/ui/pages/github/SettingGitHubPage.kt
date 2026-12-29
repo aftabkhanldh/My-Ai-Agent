@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -228,7 +229,7 @@ fun SettingGitHubPage() {
         }
     }
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("GitHub Integration") },
@@ -245,6 +246,29 @@ fun SettingGitHubPage() {
             contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item("pat_recommendation") {
+                CardGroup(title = { Text("Recommended Token Security") }) {
+                    formItem {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Use a Fine-Grained PAT limited to chosen repos",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            )
+                            Text(
+                                "Restrict access to only active projects (e.g. AR11, My-Ai-Agent) with minimum permissions:\n" +
+                                    "• Contents: Read and write\n" +
+                                    "• Pull requests: Read and write\n" +
+                                    "• Actions: Read and write\n" +
+                                    "• Issues: Read and write\n" +
+                                    "• Workflows: Read and write (only if editing .github/workflows/*)\n" +
+                                    "• Metadata: Read-only",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
             item("status") {
                 val containerColor = if (config.isConnected) {
                     MaterialTheme.colorScheme.primaryContainer
