@@ -122,8 +122,13 @@ suspend fun GitHubApiClient.getRepoTree(
     val filtered = tree.mapNotNull { elem ->
         val obj = elem.jsonObject
         val path = obj.str("path")
-        if (prefix.isNotEmpty() && !path.startsWith(prefix)) return@mapNotNull null
-        if (obj.str("type") == "tree") "$path/" else path
+        val isTree = obj.str("type") == "tree"
+        if (prefix.isNotEmpty()) {
+            val insideDir = path.startsWith("$prefix/")
+            val exactFile = !isTree && path == prefix
+            if (!insideDir && !exactFile) return@mapNotNull null
+        }
+        if (isTree) "$path/" else path
     }
     val capped = filtered.take(maxEntries.coerceIn(1, 5000))
     GitHubTreeResult(capped, apiTruncated || filtered.size > capped.size)
