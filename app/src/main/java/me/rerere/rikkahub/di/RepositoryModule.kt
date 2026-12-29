@@ -104,6 +104,10 @@ val repositoryModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.files.AttachmentStore(get())
+    }
+
+    single {
         ChatDraftStore(get(), get())
     }
 

@@ -109,6 +109,8 @@ val appModule = module {
             gitHubClient = get(),
             gitHubStagingStore = get(),
             apiConnectorClient = get(),
+            agentStateDao = get(),
+            attachmentStore = get(),
         )
     }
 

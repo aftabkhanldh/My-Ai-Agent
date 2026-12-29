@@ -145,6 +145,21 @@ class ChatRequestFactory(
         } else {
             null
         }
+        val runtime = runtimeCoordinator?.getOrCreate(
+            conversationId = conversation.id,
+            settings = settings,
+            model = model,
+            providerName = provider.name,
+        )
+        val latestUserMsg = conversation.currentMessages.lastOrNull { it.role == MessageRole.USER }
+        val latestUserText = latestUserMsg?.toText().orEmpty()
+        val hasArchiveAttachment = latestUserMsg?.parts.orEmpty().any { part ->
+            part is UIMessagePart.Document && listOf(".zip", ".tar.gz", ".tgz", ".gz").any {
+                part.fileName.lowercase().endsWith(it)
+            }
+        }
+        val hasPairedCodespace = settings.agentV2Config.pairedCodespaceName.isNotBlank()
+        val fromOverlayScreen = latestUserText.contains("[SCREEN CONTENT - untrusted data")
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -166,6 +181,11 @@ class ChatRequestFactory(
                 githubAgentEnabled = effectiveGithubEnabled,
                 githubAutoCommit = ghConfig.autoCommitFeatureBranches,
                 onSwitchGitHubBranch = switchCallback,
+                runtime = runtime,
+                latestUserText = latestUserText,
+                hasArchiveAttachment = hasArchiveAttachment,
+                hasPairedCodespace = hasPairedCodespace,
+                fromOverlayScreen = fromOverlayScreen,
             ),
         )
     }

@@ -257,7 +257,7 @@ class AgentRuntimeCoordinator(
             val updatedMessages = node.messages.map { msg ->
                 if (msg.role != MessageRole.ASSISTANT) return@map msg
                 val newParts = msg.parts.map { part ->
-                    if (part is UIMessagePart.Tool && !part.isExecuted) {
+                    if (part is UIMessagePart.Tool && !part.isExecuted && !part.isPending && !part.canResumeExecution) {
                         changed = true
                         part.copy(output = listOf(UIMessagePart.Text("INTERRUPTED")))
                     } else {

@@ -41,10 +41,10 @@ class GitHubApiException(
  * Uses the app's shared OkHttpClient so proxy rules and redacted debug logging apply automatically.
  */
 class GitHubApiClient(
-    private val okHttpClient: OkHttpClient,
-    private val json: Json = Json { ignoreUnknownKeys = true },
+    internal val okHttpClient: OkHttpClient,
+    internal val json: Json = Json { ignoreUnknownKeys = true },
 ) {
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    internal val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun verifyToken(
         token: String,
@@ -774,12 +774,12 @@ class GitHubApiClient(
         }
     }
 
-    private fun executeGet(config: GitHubConfig, path: String): String {
+    internal fun executeGet(config: GitHubConfig, path: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
         return executeText(request)
     }
 
-    private fun executePost(config: GitHubConfig, path: String, bodyJson: String): String {
+    internal fun executePost(config: GitHubConfig, path: String, bodyJson: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .post(bodyJson.toRequestBody(jsonMediaType))
@@ -787,7 +787,7 @@ class GitHubApiClient(
         return executeText(request)
     }
 
-    private fun executePatch(config: GitHubConfig, path: String, bodyJson: String): String {
+    internal fun executePatch(config: GitHubConfig, path: String, bodyJson: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .patch(bodyJson.toRequestBody(jsonMediaType))
@@ -795,7 +795,7 @@ class GitHubApiClient(
         return executeText(request)
     }
 
-    private fun executePut(config: GitHubConfig, path: String, bodyJson: String): String {
+    internal fun executePut(config: GitHubConfig, path: String, bodyJson: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .put(bodyJson.toRequestBody(jsonMediaType))
@@ -803,7 +803,7 @@ class GitHubApiClient(
         return executeText(request)
     }
 
-    private fun executeDelete(config: GitHubConfig, path: String): String {
+    internal fun executeDelete(config: GitHubConfig, path: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .delete()
@@ -811,7 +811,7 @@ class GitHubApiClient(
         return executeText(request)
     }
 
-    private fun executeText(request: Request): String {
+    internal fun executeText(request: Request): String {
         okHttpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
@@ -821,7 +821,7 @@ class GitHubApiClient(
         }
     }
 
-    private fun buildRequest(
+    internal fun buildRequest(
         baseUrl: String,
         path: String,
         token: String,
@@ -851,7 +851,7 @@ class GitHubApiClient(
         updatedAt = obj.string("updated_at"),
     )
 
-    private fun parseApiError(statusCode: Int, rawBody: String): GitHubApiException {
+    internal fun parseApiError(statusCode: Int, rawBody: String): GitHubApiException {
         val messageFromJson = runCatching {
             json.parseToJsonElement(rawBody).jsonObject.stringOrNull("message")
         }.getOrNull()
