@@ -618,9 +618,11 @@ fun createGitHubV2ExtraTools(
                     val failedJobs = gitHubClient.listWorkflowJobs(gitHubConfig, ref, runId)
                         .filter { it.conclusion == "failure" }
                     if (failedJobs.isNotEmpty()) {
-                        failedJobs.take(3).joinToString("\n\n---\n\n") { j ->
-                            "Failed job: ${j.name}\n" + gitHubClient.getJobLogs(gitHubConfig, ref, j.id)
+                        val blocks = mutableListOf<String>()
+                        for (j in failedJobs.take(3)) {
+                            blocks += "Failed job: ${j.name}\n" + gitHubClient.getJobLogs(gitHubConfig, ref, j.id)
                         }
+                        blocks.joinToString("\n\n---\n\n")
                     } else {
                         gitHubClient.getWorkflowRunLogs(gitHubConfig, ref, runId)
                     }

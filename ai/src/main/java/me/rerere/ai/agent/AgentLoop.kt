@@ -233,9 +233,9 @@ internal class AgentLoop(
                     consecutiveMalformedByTool[tool.toolName] = attempts
                     val singleLineReason = sanitized.reason.replace('\n', ' ').trim()
                     val message = if (attempts <= 2) {
-                        "SCHEMA_ERROR ${tool.toolName}: $singleLineReason. Expected ${sanitized.expectedSchema}. Resend this one call."
+                        "Invalid tool arguments JSON for ${tool.toolName}: SCHEMA_ERROR $singleLineReason. Expected ${sanitized.expectedSchema}. Resend this one call."
                     } else {
-                        "PAUSED: SCHEMA_ERROR ${tool.toolName}: $singleLineReason (failed $attempts times). Explain the issue clearly to the user."
+                        "PAUSED: Invalid tool arguments JSON for ${tool.toolName}: SCHEMA_ERROR $singleLineReason (failed $attempts times). Explain the issue clearly to the user."
                     }
                     return listOf(UIMessagePart.Text(message))
                 }

@@ -26,7 +26,7 @@ data class BridgeSetupPlan(
 )
 
 /**
- * Prepares and commits the RUAK Codespace bridge (.ruak/bridge/*, .ruak/pairing.pub,
+ * Prepares and commits the RUAK Codespace bridge (.ruak/bridge/ files, .ruak/pairing.pub,
  * and JSONC-safe merged .devcontainer/devcontainer.json) in ONE atomic github_batch_commit.
  */
 class CodespaceSetupService(

@@ -111,6 +111,7 @@ class AgentSessionRuntime(
 
     @Volatile
     var screenTaintedThisTurn: Boolean = false
+    var screenReadApprovedThisSession: Boolean = false
 
     @Volatile
     var currentTurnNumber: Int = 1

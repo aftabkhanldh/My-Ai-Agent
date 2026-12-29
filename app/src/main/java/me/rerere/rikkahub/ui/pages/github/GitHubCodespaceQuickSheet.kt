@@ -404,10 +404,9 @@ fun GitHubCodespaceQuickSheet(
                                 ).getOrThrow()
                             }.onSuccess { created ->
                                 codespaces = listOf(created) + codespaces.filterNot { it.name == created.name }
-                                if (created.webUrl.isNotBlank()) {
-                                    context.openUrl(created.webUrl)
-                                }
-                                toaster.show("Codespace created & opening…", type = ToastType.Success)
+                                onDismiss()
+                                navController.navigate(Screen.CodespacePanel)
+                                toaster.show("Codespace created (${created.state}). Opening native panel…", type = ToastType.Success)
                             }.onFailure { err ->
                                 errorMsg = err.message ?: "Failed to create Codespace"
                             }

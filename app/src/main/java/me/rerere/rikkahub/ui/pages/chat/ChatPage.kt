@@ -1410,7 +1410,7 @@ private fun ActiveRepoPillBar(
                     text = { Text("New Project Repo") },
                     leadingIcon = { Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = {
-                        menuE             menuExpanded = false
+                        menuExpanded = false
                         onNewProject()
                     },
                 )

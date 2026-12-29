@@ -230,7 +230,7 @@ class RikkaHubApp : Application() {
                         }
                     }
                 }
-                kotlinx.coroutines.channels.awaitClose {
+                awaitClose {
                     job.cancel()
                     doneJob.cancel()
                 }

@@ -424,7 +424,7 @@ class ChatService(
         // settingsFlow 在启动初期还是占位值，固定配置必须基于真实设置
         val bound = conversation.bindConfig(settingsStore.awaitLoaded())
         if (bound !== conversation) conversationRepo.updateConversationConfig(bound)
-        val repaired = if (!bound.isAwaitingToolApproval()) {
+        val repaired = if (!bound.isAwaitingToolApproval) {
             runtimeCoordinator?.synthesizeInterruptedToolResults(bound) ?: bound
         } else {
             bound
