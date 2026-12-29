@@ -83,6 +83,7 @@ class ChatRequestFactory(
     private val memoryRepository: MemoryRepository,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
+    private val runtimeCoordinator: AgentRuntimeCoordinator? = null,
 ) {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
@@ -180,22 +181,58 @@ class ChatRequestFactory(
         processingStatus: MutableStateFlow<String?>,
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
+        onActualModel: (modelId: String, isFallback: Boolean) -> Unit = { _, _ -> },
     ): Pair<AgentRequest, AgentHooks> {
+        val coord = runtimeCoordinator
+        val runtime = coord?.getOrCreate(
+            conversationId = turn.conversationId,
+            settings = turn.settings,
+            model = turn.model,
+            providerName = turn.providerSetting.name,
+        )
+        val wrappedTools = if (coord != null && runtime != null) {
+            coord.wrapTools(runtime, turn.tools, turn.settings)
+        } else {
+            turn.tools
+        }
+        val baseProvider = usageRecorder.wrap(
+            providerManager.getProviderByType(turn.providerSetting),
+            UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+        )
+        val wrappedProvider = if (coord != null && runtime != null) {
+            coord.wrapProvider(
+                baseProvider = baseProvider,
+                runtime = runtime,
+                settings = turn.settings,
+                primaryModel = turn.model,
+                primaryProviderSetting = turn.providerSetting,
+                knownToolNames = wrappedTools.map { it.name }.toSet(),
+                onActualModel = onActualModel,
+            )
+        } else {
+            baseProvider
+        }
+        val effectiveMaxSteps = runtime?.guard?.stepsLimit
+            ?: turn.settings.agentMaxSteps.coerceIn(5, 40)
         val request = AgentRequest(
-            provider = usageRecorder.wrap(
-                providerManager.getProviderByType(turn.providerSetting),
-                UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
-            ),
+            provider = wrappedProvider,
             providerSetting = turn.providerSetting,
             messages = messages,
-            tools = turn.tools,
+            tools = wrappedTools,
             stream = turn.assistant.streamOutput,
+            maxSteps = effectiveMaxSteps,
             retry = turn.settings.retryPolicy(),
+            delegateArgRepair = coord != null,
         )
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
-                Log.i(TAG, "prepareStep: ${turn.model.id}")
-                return buildStep(turn, messages, processingStatus)
+                Log.i(TAG, "prepareStep: ${runtime?.activeModel?.id ?: turn.model.id}")
+                val hygiened = if (coord != null && runtime != null) {
+                    coord.applyHygieneToMessages(runtime, messages, turn.settings)
+                } else {
+                    messages
+                }
+                return buildStep(turn, hygiened, processingStatus, runtime)
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
@@ -208,11 +245,22 @@ class ChatRequestFactory(
                     it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                         .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                         .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                }.let { finished ->
+                    val actual = runtime?.modelUiState?.value
+                    if (actual != null) {
+                        finished.copy(
+                            actualModelId = actual.active.id,
+                            isFallback = actual.isFallback,
+                        )
+                    } else {
+                        finished
+                    }
                 }
 
             override suspend fun pendingParts() = takePendingParts()
 
-            override suspend fun shouldPause(message: UIMessage) = pauseAfterTools(message)
+            override suspend fun shouldPause(message: UIMessage) =
+                runtime?.pausedReason?.value != null || pauseAfterTools(message)
         }
         return request to hooks
     }
@@ -271,8 +319,11 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
+        runtime: AgentSessionRuntime? = null,
     ): StepRequest {
         val assistant = turn.assistant
+        val scratchpadKeys = runtimeCoordinator?.scratchpadKeys(turn.conversationId).orEmpty()
+        val stateBlock = runtimeCoordinator?.latestStateBlock(turn.conversationId)
         val requestMessages = buildList {
             val system = buildString {
                 val effectiveSystemPrompt =
@@ -289,6 +340,14 @@ class ChatRequestFactory(
                 if (assistant.enableMemory) {
                     appendLine()
                     append(buildMemoryPrompt(turn.memories))
+                }
+                if (stateBlock != null) {
+                    appendLine()
+                    append("[STATE BLOCK - compacted history up to turn ${stateBlock.upToTurn}]\n${stateBlock.content}")
+                }
+                if (scratchpadKeys.isNotEmpty()) {
+                    appendLine()
+                    append("[Saved scratchpad keys (use scratchpad_read to reload): ${scratchpadKeys.joinToString(", ")}]")
                 }
                 // 工具prompt
                 turn.tools.forEach { tool ->
@@ -310,7 +369,7 @@ class ChatRequestFactory(
             workspaceCwd = turn.workspaceCwd,
         ).expandNotices()
         val params = TextGenerationParams(
-            model = turn.model,
+            model = runtime?.activeModel ?: turn.model,
             temperature = assistant.temperature,
             topP = assistant.topP,
             maxTokens = assistant.maxTokens,

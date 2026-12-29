@@ -101,6 +101,12 @@ private fun Settings.withValuesInRange(): Settings = copy(
     searchServiceSelected = searchServiceSelected.coerceIn(0, (searchServices.size - 1).coerceAtLeast(0)),
     defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
     autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
+    agentMaxSteps = agentMaxSteps.coerceIn(5, 40),
+    agentMaxReadStreak = agentMaxReadStreak.coerceIn(2, 20),
+    agentMaxTokensPerTurn = agentMaxTokensPerTurn.coerceIn(10_000, 1_000_000),
+    agentMaxCostPerTurnUsd = agentMaxCostPerTurnUsd.coerceIn(0.05f, 50f),
+    agentCompactThresholdTokens = agentCompactThresholdTokens.coerceIn(8_000, 200_000),
+    agentFallbackPolicy = agentFallbackPolicy.takeIf { it in setOf("ASK", "AUTO_TIGHT", "AUTO_NORMAL") } ?: "ASK",
 )
 
 /** 自动压缩触发比例的可选范围，设置页的滑块也用它 */

@@ -29,5 +29,11 @@ data class MessageNodeEntity(
     @ColumnInfo("messages")
     val messages: String, // JSON serialized List<UIMessage>
     @ColumnInfo("select_index")
-    val selectIndex: Int
+    val selectIndex: Int,
+    @ColumnInfo(name = "modelId", defaultValue = "NULL")
+    val modelId: String? = null,
+    @ColumnInfo(name = "isFallback", defaultValue = "0")
+    val isFallback: Boolean = false,
+    @ColumnInfo(name = "collapsedSummary", defaultValue = "NULL")
+    val collapsedSummary: String? = null,
 )

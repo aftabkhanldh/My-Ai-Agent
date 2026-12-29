@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
@@ -130,6 +131,7 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val draftStore: ChatDraftStore,
+    private val runtimeCoordinator: me.rerere.rikkahub.data.ai.AgentRuntimeCoordinator? = null,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -285,6 +287,50 @@ class ChatService(
     /** 任务槽里的任务在做什么，槽空着时是 null */
     fun getActivityFlow(conversationId: Uuid): Flow<SessionActivity?> =
         sessionManager.getActivityFlow(conversationId)
+
+    fun getAgentRuntime(conversationId: Uuid): me.rerere.rikkahub.data.ai.AgentSessionRuntime? =
+        runtimeCoordinator?.peek(conversationId)
+
+    suspend fun getOrCreateAgentRuntime(conversationId: Uuid): me.rerere.rikkahub.data.ai.AgentSessionRuntime? {
+        val coord = runtimeCoordinator ?: return null
+        val settings = settingsStore.awaitLoaded()
+        val conv = getConversation(conversationId) ?: return null
+        val model = settings.getChatModelOf(conv) ?: return null
+        val provider = model.findProvider(settings.providers)
+        return coord.getOrCreate(conversationId, settings, model, provider?.name.orEmpty())
+    }
+
+    fun continuePausedTurn(conversationId: Uuid) {
+        val runtime = runtimeCoordinator?.peek(conversationId) ?: return
+        runtime.resumeAfterPause()
+        val session = sessionManager.getOrCreate(conversationId)
+        synchronized(session) {
+            val previousJob = session.getJob()
+            val job = launchGenerationJob(conversationId = conversationId) {
+                try {
+                    previousJob?.join()
+                    ensureInitialized(session)
+                    runTurn(session, resetGuard = false)
+                    _generationDoneFlow.emit(conversationId)
+                } catch (e: Exception) {
+                    reportFailure(session, e, R.string.error_title_generation)
+                }
+            }
+            session.setJob(job)
+        }
+    }
+
+    suspend fun compactConversationV2(conversationId: Uuid): String? {
+        val coord = runtimeCoordinator ?: return null
+        val runtime = getOrCreateAgentRuntime(conversationId) ?: return null
+        val settings = settingsStore.awaitLoaded()
+        val conv = getConversation(conversationId) ?: return null
+        return coord.compactNow(runtime, settings, conv.currentMessages, force = true)
+    }
+
+    fun respondFallbackPrompt(conversationId: Uuid, approved: Boolean) {
+        runtimeCoordinator?.peek(conversationId)?.pendingFallbackPrompt?.value?.respond(approved)
+    }
 
     private fun launchGenerationJob(
         conversationId: Uuid,
@@ -710,7 +756,11 @@ class ChatService(
      * 开了自动压缩时，工具执行完发现上下文占用达到阈值就在这里压缩，之后的步骤写进检查点后面新的一条回复。
      * 失败时报告错误、暂停消息队列并返回 [TurnResult.Failed]；取消时直接抛出。
      */
-    private suspend fun runTurn(session: ConversationSession, regenerateNodeId: Uuid? = null): TurnResult {
+    private suspend fun runTurn(
+        session: ConversationSession,
+        regenerateNodeId: Uuid? = null,
+        resetGuard: Boolean = true,
+    ): TurnResult {
         val conversationId = session.id
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
         session.replyMessageId.value = null
@@ -754,7 +804,21 @@ class ChatService(
                     }
                 },
             )
-            senderName = if (turn.assistant.useAssistantAvatar) {
+            val runtime = runtimeCoordinator?.getOrCreate(
+                conversationId = conversationId,
+                settings = settings,
+                model = turn.model,
+                providerName = turn.providerSetting.name,
+            )
+            if (runtime != null && regenerateNodeId == null) {
+                val primaryRef = me.rerere.rikkahub.agentv2.ModelRef(
+                    provider = turn.providerSetting.name,
+                    id = turn.model.modelId,
+                    label = turn.model.displayName.ifBlank { turn.model.modelId },
+                )
+                runtime.startNewTurn(settings, primaryRef)
+            }
+            senderName = runtime?.modelUiState?.value?.active?.label ?: if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
                 turn.model.displayName
@@ -786,6 +850,9 @@ class ChatService(
                             }
                             true
                         },
+                        onActualModel = { modelId, isFallback ->
+                            senderName = if (isFallback) "Fallback Active: $modelId" else modelId
+                        },
                     )
                     finishReason = null
                     runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
@@ -793,16 +860,25 @@ class ChatService(
                             is AgentEvent.MessageUpdated -> {
                                 // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
                                 session.processingStatus.value = null
-                                session.update { it.upsertMessage(replyNodeId, event.message) }
-                                session.replyMessageId.value = event.message.id
+                                val actual = runtime?.modelUiState?.value
+                                val stamped = if (actual != null) {
+                                    event.message.copy(
+                                        actualModelId = actual.active.id,
+                                        isFallback = actual.isFallback,
+                                    )
+                                } else {
+                                    event.message
+                                }
+                                session.update { it.upsertMessage(replyNodeId, stamped) }
+                                session.replyMessageId.value = stamped.id
                                 // 通知等边缘副作用由 ChatNotificationManager 消费；
                                 // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
                                 appEventBus.tryEmit(
-                                    AppEvent.ChatGenerationUpdate(conversationId, event.message, senderName)
+                                    AppEvent.ChatGenerationUpdate(conversationId, stamped, senderName)
                                 )
                                 // 平时等这一轮结束才落库，中途进程崩溃或被杀时整轮的操作都没了 (#2377)。
                                 // 工具执行完是完整的一步，只在这里存，不会把生成到一半的内容写进库
-                                if (event.message.endsWithExecutedTool() &&
+                                if (stamped.endsWithExecutedTool() &&
                                     lastCheckpoint.elapsedNow() >= TurnCheckpointInterval
                                 ) {
                                     lastCheckpoint = TimeSource.Monotonic.markNow()
@@ -821,6 +897,10 @@ class ChatService(
                             }
                         }
                     }
+                    if (finishReason == AgentFinishReason.StepLimitReached && runtime?.pausedReason?.value == null) {
+                        runtime?.setPausedReason("Step limit reached (${request.maxSteps} tool steps).")
+                    }
+                    if (runtime?.pausedReason?.value != null) break
                     if (finishReason != AgentFinishReason.Paused) break
 
                     afterCompression = compressMidTurn(session)

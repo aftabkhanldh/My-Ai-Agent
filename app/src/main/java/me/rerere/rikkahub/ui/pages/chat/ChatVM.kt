@@ -250,6 +250,20 @@ class ChatVM(
 
     fun clearAllErrors() = chatService.clearAllErrors()
 
+    // RUAK V2 runtime (fallback header/banner, loop pause Continue, compaction notice)
+    fun getAgentRuntime() = chatService.getAgentRuntime(_conversationId)
+
+    fun continuePausedTurn() = chatService.continuePausedTurn(_conversationId)
+
+    fun respondFallbackPrompt(approved: Boolean) = chatService.respondFallbackPrompt(_conversationId, approved)
+
+    fun compactV2(onDone: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = chatService.compactConversationV2(_conversationId)
+            onDone(result)
+        }
+    }
+
     val messageQueue = chatService.getInboxFlow(_conversationId)
 
     fun removeQueuedMessage(id: Uuid) = chatService.removeInboxItem(_conversationId, id)

@@ -226,23 +226,19 @@ internal class AgentLoop(
                 sanitized.element
             }
             is ToolArgsSanitizer.Result.Invalid -> {
-                val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
-                consecutiveMalformedByTool[tool.toolName] = attempts
-                val payload = buildJsonObject {
-                    put("error", "Invalid tool arguments JSON for ${tool.toolName}: ${sanitized.reason}")
-                    put("expected_schema", sanitized.expectedSchema)
-                    put("retry_attempt", attempts)
-                    put("retry_allowed", attempts <= 1)
-                    put(
-                        "instruction",
-                        if (attempts <= 1) {
-                            "Fix the JSON arguments to match expected_schema and call ${tool.toolName} again (retry 1/1)."
-                        } else {
-                            "Arguments were invalid twice. Do not keep retrying with broken JSON; explain the issue clearly to the user."
-                        },
-                    )
-                }.toString()
-                return listOf(UIMessagePart.Text(payload))
+                if (request.delegateArgRepair) {
+                    kotlinx.serialization.json.JsonPrimitive(tool.input)
+                } else {
+                    val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
+                    consecutiveMalformedByTool[tool.toolName] = attempts
+                    val singleLineReason = sanitized.reason.replace('\n', ' ').trim()
+                    val message = if (attempts <= 2) {
+                        "SCHEMA_ERROR ${tool.toolName}: $singleLineReason. Expected ${sanitized.expectedSchema}. Resend this one call."
+                    } else {
+                        "PAUSED: SCHEMA_ERROR ${tool.toolName}: $singleLineReason (failed $attempts times). Explain the issue clearly to the user."
+                    }
+                    return listOf(UIMessagePart.Text(message))
+                }
             }
         }
         definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }

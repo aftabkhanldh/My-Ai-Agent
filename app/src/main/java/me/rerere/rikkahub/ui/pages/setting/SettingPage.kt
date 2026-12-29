@@ -270,6 +270,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text("API Connectors") },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.SettingAgentGuard) },
+                        leadingContent = { CardGroupIcon(HugeIcons.AiMagic, containerColor = containerColor, contentColor = contentColor) },
+                        supportingContent = { Text("Step/cost caps, fallback policy, pricing, voice & safety") },
+                        headlineContent = { Text("Agent Guard & V2") },
+                    )
+                    item(
                         onClick = { navController.navigate(Screen.SettingWeb) },
                         leadingContent = { CardGroupIcon(HugeIcons.ServerStack01, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_desc)) },

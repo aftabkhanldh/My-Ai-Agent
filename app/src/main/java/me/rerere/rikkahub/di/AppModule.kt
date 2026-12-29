@@ -120,6 +120,14 @@ val appModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.ai.AgentRuntimeCoordinator(
+            context = get(),
+            providerManager = get(),
+            agentStateDao = get(),
+        )
+    }
+
+    single {
         ChatRequestFactory(
             context = get(),
             providerManager = get(),
@@ -128,6 +136,7 @@ val appModule = module {
             memoryRepository = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
+            runtimeCoordinator = get(),
         )
     }
 
@@ -147,6 +156,7 @@ val appModule = module {
             folderRepository = get(),
             backgroundShellManager = get(),
             draftStore = get(),
+            runtimeCoordinator = get(),
         )
     }
 

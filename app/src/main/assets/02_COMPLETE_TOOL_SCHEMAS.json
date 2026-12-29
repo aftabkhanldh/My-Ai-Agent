@@ -1,0 +1,1908 @@
+{
+ "schema_version": "2.0.0",
+ "format": "OpenAI-compatible function tools. Strip 'x_ruak' before sending to a provider.",
+ "rules": {
+  "active_groups_default": [
+   "core",
+   "github_read"
+  ],
+  "auto_load": {
+   "codespace": "a paired Codespace is Available",
+   "archive": "the turn has an archive attachment",
+   "github_write": "user asks to change code",
+   "github_ci": "message mentions build, CI, workflow or APK",
+   "device": "request comes from the overlay screen-context action"
+  },
+  "confirm_values": {
+   "never": "run",
+   "ask": "confirmation sheet",
+   "always": "confirmation sheet, no 'always allow'",
+   "ask_if_default_branch": "confirm only when the target is the default branch",
+   "dangerous_commands": "confirm if cmd matches dangerous_command_regex",
+   "ask_once_per_session": "one confirmation per chat session"
+  },
+  "dangerous_command_regex": "(\\brm\\s+-[a-zA-Z]*[rf]|\\bgit\\s+push\\b.*(--force|-f\\b)|\\bgit\\s+reset\\s+--hard|\\bgit\\s+clean\\s+-[a-z]*f|\\bmkfs\\b|\\bdd\\s+if=|\\bcurl\\b[^|]*\\|\\s*(ba)?sh|\\bsudo\\b)",
+  "hidden_from_model": [
+   "GitHub PAT",
+   "bridge token",
+   "provider API keys"
+  ]
+ },
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "load_tool_group",
+    "description": "Make another tool group available from the next step. Load only what the task needs.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "group": {
+       "type": "string",
+       "description": "Tool group.",
+       "enum": [
+        "github_read",
+        "github_write",
+        "github_ci",
+        "codespace",
+        "archive",
+        "device"
+       ]
+      }
+     },
+     "required": [
+      "group"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "core",
+    "effect": "neutral",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "local"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "task_plan_update",
+    "description": "Create or replace the visible task checklist. Call once at the start and when status changes.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "items": {
+       "type": "array",
+       "description": "Ordered checklist.",
+       "items": {
+        "type": "object",
+        "properties": {
+         "title": {
+          "type": "string",
+          "description": "Short step."
+         },
+         "status": {
+          "type": "string",
+          "description": "State.",
+          "enum": [
+           "pending",
+           "in_progress",
+           "done",
+           "blocked"
+          ]
+         }
+        },
+        "required": [
+         "title"
+        ],
+        "additionalProperties": false
+       }
+      }
+     },
+     "required": [
+      "items"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "core",
+    "effect": "neutral",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "local"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "scratchpad_save",
+    "description": "Persist a short note (facts, decisions, next step) that survives context compaction.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "key": {
+       "type": "string",
+       "description": "Note name, e.g. 'plan' or 'findings'."
+      },
+      "content": {
+       "type": "string",
+       "description": "Max 4000 characters."
+      },
+      "append": {
+       "type": "boolean",
+       "description": "Append instead of replace."
+      }
+     },
+     "required": [
+      "key",
+      "content"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "core",
+    "effect": "neutral",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "local"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "scratchpad_read",
+    "description": "Read one saved note, or list note keys when 'key' is omitted.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "key": {
+       "type": "string",
+       "description": "Note name."
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "core",
+    "effect": "neutral",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "local"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_get_repo",
+    "description": "Repository metadata: default branch, visibility, permissions, size.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_get_repo_tree",
+    "description": "Full recursive file tree in ONE call. Always prefer this over listing folders.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "ref": {
+       "type": "string",
+       "description": "Branch, tag or commit SHA. Default: active branch."
+      },
+      "path_prefix": {
+       "type": "string",
+       "description": "Only entries under this folder."
+      },
+      "max_entries": {
+       "type": "integer",
+       "description": "Default 800.",
+       "minimum": 1,
+       "maximum": 5000
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 12000,
+    "endpoint": "GET /repos/{owner}/{repo}/git/trees/{ref}?recursive=1"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_read_file_range",
+    "description": "Read numbered lines of a file. Default lines 1-200; maximum 800 per call.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "path": {
+       "type": "string",
+       "description": "Repository-relative path with forward slashes."
+      },
+      "ref": {
+       "type": "string",
+       "description": "Branch, tag or commit SHA. Default: active branch."
+      },
+      "start_line": {
+       "type": "integer",
+       "description": "1-based.",
+       "minimum": 1
+      },
+      "end_line": {
+       "type": "integer",
+       "description": "Inclusive.",
+       "minimum": 1
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 8000,
+    "endpoint": "GET /repos/{owner}/{repo}/contents/{path}?ref={ref} (Accept: application/vnd.github.raw+json)"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_search_code",
+    "description": "Search code. GitHub searches the default branch only and rate-limits to about 10 requests per minute.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "query": {
+       "type": "string",
+       "description": "Search terms."
+      },
+      "path": {
+       "type": "string",
+       "description": "Folder qualifier."
+      },
+      "extension": {
+       "type": "string",
+       "description": "e.g. gd, kt."
+      },
+      "max_results": {
+       "type": "integer",
+       "description": "Default 20.",
+       "minimum": 1,
+       "maximum": 50
+      }
+     },
+     "required": [
+      "query"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /search/code?q={query}+repo:{owner}/{repo}"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_list_tags",
+    "description": "List git tags with commit SHAs. Use this for tags; releases are different.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "page": {
+       "type": "integer",
+       "description": "Default 1.",
+       "minimum": 1
+      },
+      "per_page": {
+       "type": "integer",
+       "description": "Default 30.",
+       "minimum": 1,
+       "maximum": 100
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}/tags"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_list_releases",
+    "description": "List published GitHub Releases and their assets (not plain tags).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "per_page": {
+       "type": "integer",
+       "description": "Default 10.",
+       "minimum": 1,
+       "maximum": 50
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}/releases"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_list_branches",
+    "description": "List branches with head SHAs.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "page": {
+       "type": "integer",
+       "description": "Default 1.",
+       "minimum": 1
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}/branches?per_page=100"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_list_commits",
+    "description": "Recent commits, one line each.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "ref": {
+       "type": "string",
+       "description": "Branch, tag or commit SHA. Default: active branch."
+      },
+      "path": {
+       "type": "string",
+       "description": "Repository-relative path with forward slashes."
+      },
+      "per_page": {
+       "type": "integer",
+       "description": "Default 15.",
+       "minimum": 1,
+       "maximum": 50
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}/commits"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_get_commit_diff",
+    "description": "Diff of one commit, or of base...head.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "sha": {
+       "type": "string",
+       "description": "Commit SHA (single-commit mode)."
+      },
+      "base": {
+       "type": "string",
+       "description": "Compare base."
+      },
+      "head": {
+       "type": "string",
+       "description": "Compare head."
+      },
+      "path": {
+       "type": "string",
+       "description": "Limit to one file."
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 10000,
+    "endpoint": "GET /repos/{owner}/{repo}/commits/{sha} | /compare/{base}...{head}"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_get_pr",
+    "description": "Pull request status, mergeability, checks and changed files.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "number": {
+       "type": "integer",
+       "description": "PR number.",
+       "minimum": 1
+      }
+     },
+     "required": [
+      "number"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_read",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}/pulls/{number}"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_create_tag",
+    "description": "Create a tag. With 'message' an annotated tag is created.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "tag": {
+       "type": "string",
+       "description": "e.g. v2.0.0"
+      },
+      "target": {
+       "type": "string",
+       "description": "Branch or SHA."
+      },
+      "message": {
+       "type": "string",
+       "description": "Annotation."
+      }
+     },
+     "required": [
+      "tag",
+      "target"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "ask",
+    "max_output_chars": 7000,
+    "endpoint": "POST /git/tags + POST /git/refs"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_create_branch",
+    "description": "Create a branch from another ref.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "branch": {
+       "type": "string",
+       "description": "New branch."
+      },
+      "from_ref": {
+       "type": "string",
+       "description": "Source branch or SHA. Default: default branch."
+      }
+     },
+     "required": [
+      "branch"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "POST /repos/{owner}/{repo}/git/refs"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_delete_branch",
+    "description": "Delete a branch. The default and protected branches are always refused.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "branch": {
+       "type": "string",
+       "description": "Branch to delete."
+      }
+     },
+     "required": [
+      "branch"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "always",
+    "max_output_chars": 7000,
+    "endpoint": "DELETE /repos/{owner}/{repo}/git/refs/heads/{branch}"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_merge_branch",
+    "description": "Merge head into base without a PR. Returns a conflict error if it cannot merge cleanly.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "base": {
+       "type": "string",
+       "description": "Target branch."
+      },
+      "head": {
+       "type": "string",
+       "description": "Source branch or SHA."
+      },
+      "commit_message": {
+       "type": "string",
+       "description": "Message."
+      }
+     },
+     "required": [
+      "base",
+      "head"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "ask_if_default_branch",
+    "max_output_chars": 7000,
+    "endpoint": "POST /repos/{owner}/{repo}/merges"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_create_pr",
+    "description": "Open a pull request.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "title": {
+       "type": "string",
+       "description": "Title."
+      },
+      "head": {
+       "type": "string",
+       "description": "Source branch."
+      },
+      "base": {
+       "type": "string",
+       "description": "Target branch."
+      },
+      "body": {
+       "type": "string",
+       "description": "Description."
+      },
+      "draft": {
+       "type": "boolean",
+       "description": "Draft PR."
+      }
+     },
+     "required": [
+      "title",
+      "head",
+      "base"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "POST /repos/{owner}/{repo}/pulls"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_merge_pr",
+    "description": "Merge a pull request.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "number": {
+       "type": "integer",
+       "description": "PR number.",
+       "minimum": 1
+      },
+      "method": {
+       "type": "string",
+       "description": "Default squash.",
+       "enum": [
+        "merge",
+        "squash",
+        "rebase"
+       ]
+      },
+      "expected_head_sha": {
+       "type": "string",
+       "description": "Abort if the head moved."
+      }
+     },
+     "required": [
+      "number"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "always",
+    "max_output_chars": 7000,
+    "endpoint": "PUT /repos/{owner}/{repo}/pulls/{number}/merge"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_patch_file",
+    "description": "Edit part of one file with search/replace and commit it. Never resend the whole file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "path": {
+       "type": "string",
+       "description": "Repository-relative path with forward slashes."
+      },
+      "branch": {
+       "type": "string",
+       "description": "Target branch."
+      },
+      "edits": {
+       "type": "array",
+       "description": "All-or-nothing edits.",
+       "items": {
+        "type": "object",
+        "properties": {
+         "old_text": {
+          "type": "string",
+          "description": "Exact existing text including indentation; unique in the file."
+         },
+         "new_text": {
+          "type": "string",
+          "description": "Replacement."
+         },
+         "replace_all": {
+          "type": "boolean",
+          "description": "Replace every match."
+         }
+        },
+        "required": [
+         "old_text",
+         "new_text"
+        ],
+        "additionalProperties": false
+       },
+       "minItems": 1
+      },
+      "message": {
+       "type": "string",
+       "description": "Commit message."
+      }
+     },
+     "required": [
+      "path",
+      "branch",
+      "edits",
+      "message"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "ask_if_default_branch",
+    "max_output_chars": 7000,
+    "endpoint": "GET contents (sha) -> apply locally -> PUT contents"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_batch_commit",
+    "description": "Commit many files atomically in ONE call (Git Trees API).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "branch": {
+       "type": "string",
+       "description": "Target branch."
+      },
+      "message": {
+       "type": "string",
+       "description": "Commit message."
+      },
+      "files": {
+       "type": "array",
+       "description": "Changes.",
+       "items": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string",
+          "description": "Repository-relative path with forward slashes."
+         },
+         "content": {
+          "type": "string",
+          "description": "Full new content."
+         },
+         "edits": {
+          "type": "array",
+          "description": "Alternative to content.",
+          "items": {
+           "type": "object",
+           "properties": {
+            "old_text": {
+             "type": "string",
+             "description": "Exact existing text including indentation; unique in the file."
+            },
+            "new_text": {
+             "type": "string",
+             "description": "Replacement."
+            },
+            "replace_all": {
+             "type": "boolean",
+             "description": "Replace every match."
+            }
+           },
+           "required": [
+            "old_text",
+            "new_text"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "attachment_id": {
+          "type": "string",
+          "description": "Use a chat attachment as content."
+         },
+         "delete": {
+          "type": "boolean",
+          "description": "Delete this path."
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "additionalProperties": false
+       },
+       "minItems": 1,
+       "maxItems": 100
+      }
+     },
+     "required": [
+      "branch",
+      "message",
+      "files"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "ask_if_default_branch",
+    "max_output_chars": 7000,
+    "endpoint": "GET ref -> POST git/blobs -> POST git/trees(base_tree) -> POST git/commits -> PATCH ref(force=false)"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_delete_file",
+    "description": "Delete one file in a commit.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "path": {
+       "type": "string",
+       "description": "Repository-relative path with forward slashes."
+      },
+      "branch": {
+       "type": "string",
+       "description": "Target branch."
+      },
+      "message": {
+       "type": "string",
+       "description": "Commit message."
+      }
+     },
+     "required": [
+      "path",
+      "branch",
+      "message"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "ask",
+    "max_output_chars": 7000,
+    "endpoint": "DELETE /repos/{owner}/{repo}/contents/{path}"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_upload_binary_or_zip",
+    "description": "Upload a chat attachment (zip, image, binary) as a repo file or release asset. Bytes are streamed by the app, never through the model.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "attachment_id": {
+       "type": "string",
+       "description": "Id shown with the attachment."
+      },
+      "destination": {
+       "type": "string",
+       "description": "Where.",
+       "enum": [
+        "repo_file",
+        "release_asset"
+       ]
+      },
+      "path": {
+       "type": "string",
+       "description": "Repo path (repo_file) or asset name."
+      },
+      "branch": {
+       "type": "string",
+       "description": "For repo_file."
+      },
+      "release_tag": {
+       "type": "string",
+       "description": "For release_asset."
+      },
+      "message": {
+       "type": "string",
+       "description": "Commit message."
+      }
+     },
+     "required": [
+      "attachment_id",
+      "destination",
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_write",
+    "effect": "write",
+    "confirm": "ask",
+    "max_output_chars": 7000,
+    "endpoint": "PUT contents (<=40 MB) | uploads.github.com release asset"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_list_workflows",
+    "description": "List Actions workflows.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_ci",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}/actions/workflows"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_list_workflow_runs",
+    "description": "Recent workflow runs with status and conclusion.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "workflow": {
+       "type": "string",
+       "description": "File name or id."
+      },
+      "branch": {
+       "type": "string",
+       "description": "Filter."
+      },
+      "per_page": {
+       "type": "integer",
+       "description": "Default 10.",
+       "minimum": 1,
+       "maximum": 30
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_ci",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /repos/{owner}/{repo}/actions/runs"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_get_workflow_run",
+    "description": "One run plus its jobs and failed step names. Do not poll more than 3 times; save a note and stop.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "run_id": {
+       "type": "integer",
+       "description": "Run id."
+      }
+     },
+     "required": [
+      "run_id"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_ci",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /actions/runs/{run_id} + /jobs"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_trigger_workflow",
+    "description": "Start a workflow_dispatch run.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "workflow": {
+       "type": "string",
+       "description": "File name, e.g. build.yml."
+      },
+      "ref": {
+       "type": "string",
+       "description": "Branch or tag."
+      },
+      "inputs": {
+       "type": "object",
+       "description": "workflow_dispatch inputs.",
+       "additionalProperties": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "workflow",
+      "ref"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_ci",
+    "effect": "exec",
+    "confirm": "ask",
+    "max_output_chars": 7000,
+    "endpoint": "POST /actions/workflows/{workflow}/dispatches"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "github_get_workflow_run_logs",
+    "description": "Logs of failed jobs only, tail-trimmed around errors.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "owner": {
+       "type": "string",
+       "description": "Repository owner. Omit to use the active repo."
+      },
+      "repo": {
+       "type": "string",
+       "description": "Repository name. Omit to use the active repo."
+      },
+      "run_id": {
+       "type": "integer",
+       "description": "Run id."
+      },
+      "job_id": {
+       "type": "integer",
+       "description": "Single job."
+      },
+      "grep": {
+       "type": "string",
+       "description": "Return only matching lines with context."
+      },
+      "tail_lines": {
+       "type": "integer",
+       "description": "Default 120.",
+       "minimum": 10,
+       "maximum": 500
+      }
+     },
+     "required": [
+      "run_id"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "github_ci",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 8000,
+    "endpoint": "GET /actions/runs/{run_id}/jobs -> GET /actions/jobs/{job_id}/logs"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "codespace_list",
+    "description": "List the user's Codespaces with state and repository.",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "GET /user/codespaces"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "codespace_control",
+    "description": "Start, stop or create a Codespace. Starting waits until the bridge answers.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "action": {
+       "type": "string",
+       "description": "Action.",
+       "enum": [
+        "start",
+        "stop",
+        "create"
+       ]
+      },
+      "name": {
+       "type": "string",
+       "description": "Codespace name (start/stop)."
+      },
+      "branch": {
+       "type": "string",
+       "description": "For create."
+      }
+     },
+     "required": [
+      "action"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "exec",
+    "confirm": "ask",
+    "max_output_chars": 7000,
+    "endpoint": "POST /user/codespaces/{name}/start|stop | POST /repos/{owner}/{repo}/codespaces"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "shell_exec",
+    "description": "Run a bash command (git, python, unzip, builds, tests) in the Codespace. Non-interactive; use terminal_send for prompts.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "cmd": {
+       "type": "string",
+       "description": "bash -c command."
+      },
+      "cwd": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "timeout_s": {
+       "type": "integer",
+       "description": "Default 120.",
+       "minimum": 1,
+       "maximum": 900
+      },
+      "max_output_chars": {
+       "type": "integer",
+       "description": "Default 7000.",
+       "minimum": 500,
+       "maximum": 20000
+      }
+     },
+     "required": [
+      "cmd"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "exec",
+    "confirm": "dangerous_commands",
+    "max_output_chars": 8000,
+    "endpoint": "POST /api/exec"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fs_tree",
+    "description": "Recursive listing of the Codespace workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "max_depth": {
+       "type": "integer",
+       "description": "Default 6.",
+       "minimum": 1,
+       "maximum": 20
+      },
+      "max_entries": {
+       "type": "integer",
+       "description": "Default 800.",
+       "minimum": 1,
+       "maximum": 5000
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 12000,
+    "endpoint": "POST /api/fs/tree"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fs_read_range",
+    "description": "Read numbered lines from a workspace file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "start_line": {
+       "type": "integer",
+       "description": "1-based.",
+       "minimum": 1
+      },
+      "end_line": {
+       "type": "integer",
+       "description": "Inclusive.",
+       "minimum": 1
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 8000,
+    "endpoint": "POST /api/fs/read_range"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fs_grep",
+    "description": "Regex search in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "pattern": {
+       "type": "string",
+       "description": "Regex."
+      },
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "glob": {
+       "type": "string",
+       "description": "e.g. *.gd"
+      },
+      "ignore_case": {
+       "type": "boolean",
+       "description": "Case-insensitive."
+      },
+      "fixed_string": {
+       "type": "boolean",
+       "description": "Literal search."
+      },
+      "max_results": {
+       "type": "integer",
+       "description": "Default 60.",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     "required": [
+      "pattern"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "POST /api/fs/grep"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fs_patch_file",
+    "description": "Edit a workspace file with search/replace edits, or apply a unified diff.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "edits": {
+       "type": "array",
+       "description": "Search/replace edits.",
+       "items": {
+        "type": "object",
+        "properties": {
+         "old_text": {
+          "type": "string",
+          "description": "Exact existing text including indentation; unique in the file."
+         },
+         "new_text": {
+          "type": "string",
+          "description": "Replacement."
+         },
+         "replace_all": {
+          "type": "boolean",
+          "description": "Replace every match."
+         }
+        },
+        "required": [
+         "old_text",
+         "new_text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "unified_diff": {
+       "type": "string",
+       "description": "git-style diff (alternative to edits)."
+      },
+      "expected_sha256": {
+       "type": "string",
+       "description": "Fail if the file changed."
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "write",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "POST /api/fs/patch"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fs_write_file",
+    "description": "Create or fully overwrite a workspace file. For edits use fs_patch_file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "content": {
+       "type": "string",
+       "description": "Full content."
+      },
+      "create_only": {
+       "type": "boolean",
+       "description": "Fail if it exists."
+      }
+     },
+     "required": [
+      "path",
+      "content"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "write",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "POST /api/fs/write"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "terminal_read",
+    "description": "Read the visible text of a tmux terminal session (agents, dev servers).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "session": {
+       "type": "string",
+       "description": "Session name."
+      },
+      "history": {
+       "type": "integer",
+       "description": "Extra scrollback lines.",
+       "minimum": 0,
+       "maximum": 2000
+      }
+     },
+     "required": [
+      "session"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "POST /api/term/capture"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "terminal_send",
+    "description": "Type into a tmux session.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "session": {
+       "type": "string",
+       "description": "Session name."
+      },
+      "text": {
+       "type": "string",
+       "description": "Text to type."
+      },
+      "enter": {
+       "type": "boolean",
+       "description": "Press Enter."
+      },
+      "keys": {
+       "type": "array",
+       "description": "Special keys, e.g. C-c, Escape, Up.",
+       "items": {
+        "type": "string",
+        "description": "Key."
+       }
+      }
+     },
+     "required": [
+      "session"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "codespace",
+    "effect": "exec",
+    "confirm": "ask",
+    "max_output_chars": 7000,
+    "endpoint": "POST /api/term/send"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "zip_inspect",
+    "description": "List entries and sizes of a .zip/.tar.gz without extracting. Works on chat attachments and workspace files.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "attachment_id": {
+       "type": "string",
+       "description": "Chat attachment (handled on the phone)."
+      },
+      "max_entries": {
+       "type": "integer",
+       "description": "Default 200.",
+       "minimum": 1,
+       "maximum": 2000
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "archive",
+    "effect": "read",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "local | POST /api/fs/zip_inspect"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "zip_extract",
+    "description": "Safely extract a workspace archive (zip-slip protected).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "dest": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "overwrite": {
+       "type": "boolean",
+       "description": "Replace existing files."
+      }
+     },
+     "required": [
+      "path",
+      "dest"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "archive",
+    "effect": "write",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "POST /api/fs/zip_extract"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "codespace_upload_attachment",
+    "description": "Stream a chat attachment into the Codespace workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "attachment_id": {
+       "type": "string",
+       "description": "Attachment id."
+      },
+      "path": {
+       "type": "string",
+       "description": "Workspace-relative path with forward slashes."
+      },
+      "overwrite": {
+       "type": "boolean",
+       "description": "Replace existing."
+      }
+     },
+     "required": [
+      "attachment_id",
+      "path"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "archive",
+    "effect": "write",
+    "confirm": "never",
+    "max_output_chars": 7000,
+    "endpoint": "PUT /api/fs/upload"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "device_get_screen",
+    "description": "Visible text and clickable elements of the current screen (passwords are never included).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "max_nodes": {
+       "type": "integer",
+       "description": "Default 80.",
+       "minimum": 10,
+       "maximum": 200
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "device",
+    "effect": "read",
+    "confirm": "ask_once_per_session",
+    "max_output_chars": 5000,
+    "endpoint": "AccessibilityService"
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "device_action",
+    "description": "Perform one UI action on the phone.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "action": {
+       "type": "string",
+       "description": "Action.",
+       "enum": [
+        "tap",
+        "scroll_up",
+        "scroll_down",
+        "back",
+        "home",
+        "recents",
+        "notifications",
+        "lock",
+        "launch_app",
+        "set_text"
+       ]
+      },
+      "node_id": {
+       "type": "integer",
+       "description": "From device_get_screen (tap, set_text)."
+      },
+      "package_name": {
+       "type": "string",
+       "description": "For launch_app."
+      },
+      "text": {
+       "type": "string",
+       "description": "For set_text."
+      }
+     },
+     "required": [
+      "action"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "x_ruak": {
+    "group": "device",
+    "effect": "exec",
+    "confirm": "ask",
+    "max_output_chars": 7000,
+    "endpoint": "AccessibilityService"
+   }
+  }
+ ]
+}

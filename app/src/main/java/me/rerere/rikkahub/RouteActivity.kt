@@ -975,6 +975,21 @@ sealed interface Screen : NavKey {
     data object SettingWeb : Screen
 
     @Serializable
+    data object SettingAgentGuard : Screen
+
+    @Serializable
+    data object PermissionsCenter : Screen
+
+    @Serializable
+    data object CodespacePanel : Screen
+
+    @Serializable
+    data class NativeTerminal(
+        val sessionName: String = "main",
+        val agentMode: Boolean = false,
+    ) : Screen
+
+    @Serializable
     data object Debug : Screen
 
     @Serializable
