@@ -674,6 +674,10 @@ class RouteActivity : ComponentActivity() {
                                 me.rerere.rikkahub.ui.pages.setting.SettingAgentGuardPage()
                             }
 
+                            entry<Screen.PermissionsCenter> {
+                                me.rerere.rikkahub.permissions.PermissionsCenterPage()
+                            }
+
                             entry<Screen.CodespacePanel> {
                                 me.rerere.rikkahub.codespace.CodespacePanelPage()
                             }

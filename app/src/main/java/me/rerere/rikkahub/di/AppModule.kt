@@ -132,6 +132,12 @@ val appModule = module {
                     attachmentStore = get(),
                 )
             },
+            deviceToolsProvider = { convId ->
+                me.rerere.rikkahub.data.ai.tools.createDeviceTools(
+                    conversationId = convId,
+                    runtimeCoordinator = get(),
+                )
+            },
         )
     }
 

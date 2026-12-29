@@ -276,6 +276,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text("Agent Guard & V2") },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.PermissionsCenter) },
+                        leadingContent = { CardGroupIcon(HugeIcons.AiMagic, containerColor = containerColor, contentColor = contentColor) },
+                        supportingContent = { Text("Overlay bubble, Accessibility, mic, files, notifications & battery") },
+                        headlineContent = { Text("Permissions & Agent Access") },
+                    )
+                    item(
                         onClick = { navController.navigate(Screen.SettingWeb) },
                         leadingContent = { CardGroupIcon(HugeIcons.ServerStack01, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_desc)) },

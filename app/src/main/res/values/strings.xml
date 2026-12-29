@@ -1988,4 +1988,5 @@
   <string name="workspace_detail_exit_selection">Exit selection</string>
   <string name="workspace_detail_name_exists">A file or folder with this name already exists</string>
   <string name="chat_generation_provider_busy">Provider is temporarily busy</string>
+  <string name="ruak_accessibility_description">Lets RUAK AGENT read visible screen text and perform taps, scrolls, Back, Home, Lock and app launches when you ask. Password fields are never read. Screen text is sent only to the AI provider you configured, only for your request.</string>
 </resources>

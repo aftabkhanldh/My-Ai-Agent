@@ -300,6 +300,15 @@ class ChatService(
         return coord.getOrCreate(conversationId, settings, model, provider?.name.orEmpty())
     }
 
+    suspend fun getOrCreateLatestConversationId(): Uuid {
+        val assistantId = settingsStore.awaitLoaded().assistantId
+        val existing = conversationRepo.getConversationsOfAssistant(assistantId).first().firstOrNull()?.id
+        if (existing != null) return existing
+        val created = Uuid.random()
+        initializeConversation(created, assistantId)
+        return created
+    }
+
     fun continuePausedTurn(conversationId: Uuid) {
         val runtime = runtimeCoordinator?.peek(conversationId) ?: return
         runtime.resumeAfterPause()

@@ -498,7 +498,86 @@ private fun ChatPageContent(
                             },
                         )
                     }
-                    // RUAK V2: Honest fallback banner, pause/Continue (+8 steps), Compact, error chip & ASK dialog
+                    // RUAK V2: Quick access pills (Agent access X/6, Codespace, Live) + honest fallback banner
+                    val v2Context = androidx.compose.ui.platform.LocalContext.current
+                    val (accessGranted, accessTotal) = remember(previewMode, loadingJob) {
+                        me.rerere.rikkahub.permissions.accessSummary(v2Context)
+                    }
+                    val liveEngine by me.rerere.rikkahub.voice.VoiceAgentProvider.activeEngine.collectAsStateWithLifecycle()
+                    var hideLiveHud by remember { mutableStateOf(false) }
+                    LaunchedEffect(liveEngine) { if (liveEngine == null) hideLiveHud = false }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = { navController.navigate(Screen.PermissionsCenter) },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                        ) {
+                            Text(
+                                text = "Agent access $accessGranted/$accessTotal",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = { navController.navigate(Screen.CodespacePanel) },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                        ) {
+                            Text(
+                                text = "Codespace",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                hideLiveHud = false
+                                runCatching {
+                                    v2Context.startActivity(
+                                        android.content.Intent(
+                                            v2Context,
+                                            me.rerere.rikkahub.voice.LiveTrampolineActivity::class.java,
+                                        )
+                                    )
+                                }
+                            },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                            color = if (liveEngine != null) Color(0xFFE0A526).copy(alpha = 0.25f)
+                            else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                        ) {
+                            Text(
+                                text = if (liveEngine != null) "Live ON" else "Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (liveEngine != null) Color(0xFFE0A526) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    val activeLive = liveEngine
+                    if (activeLive != null && !hideLiveHud) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { hideLiveHud = true },
+                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                        ) {
+                            me.rerere.rikkahub.voice.LiveHud(
+                                engine = activeLive,
+                                onSwitchToText = { hideLiveHud = true },
+                                onEnd = {
+                                    me.rerere.rikkahub.voice.LiveSessionService.end(v2Context)
+                                    hideLiveHud = false
+                                },
+                            )
+                        }
+                    }
+
                     val v2Runtime = remember(conversation.id, loadingJob) { vm.getAgentRuntime() }
                     val v2ModelUi = v2Runtime?.modelUiState?.collectAsStateWithLifecycle()?.value
                     val v2Paused = v2Runtime?.pausedReason?.collectAsStateWithLifecycle()?.value
