@@ -97,6 +97,20 @@ val appModule = module {
     }
 
     single {
+        me.rerere.rikkahub.codespace.BridgeSessionManager(
+            okHttpClient = get(),
+            settingsStore = get(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.codespace.CodespaceSetupService(
+            context = get(),
+            gitHubClient = get(),
+        )
+    }
+
+    single {
         ChatToolFactory(
             context = get(),
             memoryRepository = get(),
@@ -111,6 +125,13 @@ val appModule = module {
             apiConnectorClient = get(),
             agentStateDao = get(),
             attachmentStore = get(),
+            codespaceToolsProvider = { settings, _ ->
+                me.rerere.rikkahub.data.ai.tools.createCodespaceTools(
+                    settings = settings,
+                    bridgeManager = get(),
+                    attachmentStore = get(),
+                )
+            },
         )
     }
 

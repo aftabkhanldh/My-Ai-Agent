@@ -98,12 +98,19 @@ data class Settings(
     val agentCompactThresholdTokens: Int = 35_000,
     val agentFallbackPolicy: String = "ASK",
     val agentV2Config: AgentV2Config = AgentV2Config(),
+    val bridgeEndpoint: BridgeEndpointConfig = BridgeEndpointConfig(),
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
         fun dummy() = Settings(init = true)
     }
 }
+
+@Serializable
+data class BridgeEndpointConfig(
+    val url: String = "",
+    val token: String = "",
+)
 
 @Serializable
 data class ModelPriceEntry(

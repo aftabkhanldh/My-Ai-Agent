@@ -670,6 +670,21 @@ class RouteActivity : ComponentActivity() {
                                 SettingWebPage()
                             }
 
+                            entry<Screen.SettingAgentGuard> {
+                                me.rerere.rikkahub.ui.pages.setting.SettingAgentGuardPage()
+                            }
+
+                            entry<Screen.CodespacePanel> {
+                                me.rerere.rikkahub.codespace.CodespacePanelPage()
+                            }
+
+                            entry<Screen.NativeTerminal> { key ->
+                                me.rerere.rikkahub.codespace.NativeTerminalPage(
+                                    sessionName = key.sessionName,
+                                    agentMode = key.agentMode,
+                                )
+                            }
+
                             entry<Screen.Debug> {
                                 DebugPage()
                             }

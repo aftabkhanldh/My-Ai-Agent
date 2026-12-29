@@ -259,6 +259,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(COMPACT_THRESHOLD, Settings::agentCompactThresholdTokens) { copy(agentCompactThresholdTokens = it) },
         plain(FALLBACK_POLICY, Settings::agentFallbackPolicy) { copy(agentFallbackPolicy = it) },
         json(AGENT_V2_CONFIG, Settings::agentV2Config) { copy(agentV2Config = it) },
+        encryptedJson(BRIDGE_ENDPOINT, Settings::bridgeEndpoint) { copy(bridgeEndpoint = it) },
     )
 }
 

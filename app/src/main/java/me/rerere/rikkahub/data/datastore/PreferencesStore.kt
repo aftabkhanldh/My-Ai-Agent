@@ -204,6 +204,7 @@ class SettingsStore internal constructor(
         val COMPACT_THRESHOLD = intPreferencesKey("compact_threshold")
         val FALLBACK_POLICY = stringPreferencesKey("fallback_policy")
         val AGENT_V2_CONFIG = stringPreferencesKey("agent_v2_config")
+        val BRIDGE_ENDPOINT = stringPreferencesKey("bridge_endpoint")
 
         // Uses the same DataStore singleton without starting settings flows or requiring Koin.
         internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int) {

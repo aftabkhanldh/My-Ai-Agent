@@ -540,8 +540,8 @@ fun AgentsPage() {
             onCreated = { created ->
                 showCreateSheet = false
                 codespaces = listOf(created) + codespaces.filterNot { it.name == created.name }
-                if (created.webUrl.isNotBlank()) context.openUrl(created.webUrl)
-                toaster.show("Codespace created (${created.state})", type = ToastType.Success)
+                navController.navigate(Screen.CodespacePanel)
+                toaster.show("Codespace created (${created.state}). Opening native panel…", type = ToastType.Success)
             },
             onDismiss = { showCreateSheet = false },
         )
@@ -1082,12 +1082,12 @@ private fun CodespaceCardRow(
                 Button(onClick = onOpenPrivateTerminal, enabled = !busy) {
                     Icon(HugeIcons.ComputerTerminal01, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Private Terminal")
+                    Text("Native Panel")
                 }
-                FilledTonalButton(onClick = onOpenWeb, enabled = !busy && cs.webUrl.isNotBlank()) {
+                FilledTonalButton(onClick = onOpenWeb, enabled = !busy) {
                     Icon(HugeIcons.Earth, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Codespace Web")
+                    Text("CLI Agents")
                 }
                 OutlinedButton(onClick = onStop, enabled = !busy) {
                     Icon(HugeIcons.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1095,10 +1095,10 @@ private fun CodespaceCardRow(
                     Text("Stop")
                 }
             } else {
-                OutlinedButton(onClick = onOpenWeb, enabled = cs.webUrl.isNotBlank()) {
+                OutlinedButton(onClick = onOpenWeb) {
                     Icon(HugeIcons.Earth, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Open Web")
+                    Text("Native Panel")
                 }
             }
             IconButton(onClick = onDelete, enabled = !busy) {

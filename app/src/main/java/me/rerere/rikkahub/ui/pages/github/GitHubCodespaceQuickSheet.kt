@@ -48,19 +48,20 @@ import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Stop
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.github.CodespaceInfo
 import me.rerere.rikkahub.data.github.CodespacesApiClient
 import me.rerere.rikkahub.data.github.GitHubApiClient
 import me.rerere.rikkahub.data.github.GitHubConfig
 import me.rerere.rikkahub.data.github.GitHubRepoRef
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.utils.openUrl
 import me.rerere.ui.toast.ToastType
 
 /**
  * Direct "Open in Codespace" escape hatch sheet shared by the GitHub tab, Chat Active Repo Pill,
- * and Agents tab. Supports starting/opening existing Codespaces, stopping to conserve free monthly
- * hours, and creating a new 2-core Codespace if none exists for the selected repo.
+ * and Agents tab. Supports starting/opening existing Codespaces natively via the RUAK bridge,
+ * stopping to conserve free monthly hours, and creating a new 2-core Codespace if none exists.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -75,7 +76,7 @@ fun GitHubCodespaceQuickSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    val navController = LocalNavController.current
     val toaster = LocalToaster.current
 
     var codespaces by remember { mutableStateOf<List<CodespaceInfo>>(emptyList()) }
@@ -295,11 +296,9 @@ fun GitHubCodespaceQuickSheet(
                                                         codespaces = codespaces.map {
                                                             if (it.name == updated.name) updated else it
                                                         }
-                                                        val url = updated.webUrl.ifBlank { cs.webUrl }
-                                                        if (url.isNotBlank()) {
-                                                            context.openUrl(url)
-                                                        }
-                                                        toaster.show("Starting & opening ${cs.displayName}…", type = ToastType.Success)
+                                                        onDismiss()
+                                                        navController.navigate(Screen.CodespacePanel)
+                                                        toaster.show("Starting ${cs.displayName} in native panel…", type = ToastType.Success)
                                                     }
                                                     .onFailure { err -> errorMsg = err.message }
                                                 busyAction = null
@@ -312,26 +311,31 @@ fun GitHubCodespaceQuickSheet(
                                             Icon(HugeIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
                                         }
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Start & Open Codespace")
+                                        Text("Start & Open Panel")
                                     }
                                 } else {
                                     Button(
-                                        enabled = busyAction == null && cs.webUrl.isNotBlank(),
-                                        onClick = { context.openUrl(cs.webUrl) },
+                                        enabled = busyAction == null,
+                                        onClick = {
+                                            onDismiss()
+                                            navController.navigate(Screen.CodespacePanel)
+                                        },
                                     ) {
                                         Icon(HugeIcons.Earth, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Open Codespace")
+                                        Text("Open Native Panel")
                                     }
-                                    val terminalUrl = cs.privateWebTerminalUrl()
-                                    if (cs.isAvailable && terminalUrl != null) {
+                                    if (cs.isAvailable) {
                                         FilledTonalButton(
                                             enabled = busyAction == null,
-                                            onClick = { context.openUrl(terminalUrl) },
+                                            onClick = {
+                                                onDismiss()
+                                                navController.navigate(Screen.NativeTerminal("main", agentMode = false))
+                                            },
                                         ) {
                                             Icon(HugeIcons.ComputerTerminal01, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Private Terminal")
+                                            Text("Native Terminal")
                                         }
                                     }
                                     if (cs.isAvailable || cs.isTransitioning) {

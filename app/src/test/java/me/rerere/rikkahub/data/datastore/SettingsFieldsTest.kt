@@ -242,6 +242,10 @@ private val SAMPLE = Settings(
         pairedCodespaceRepo = "o/r",
         pairedCodespaceBranch = "main",
     ),
+    bridgeEndpoint = BridgeEndpointConfig(
+        url = "https://bridge.example.com",
+        token = "secret-bridge-token-123456",
+    ),
 )
 
 private val STORED_KEYS = setOf(
@@ -306,4 +310,5 @@ private val STORED_KEYS = setOf(
     "compact_threshold",
     "fallback_policy",
     "agent_v2_config",
+    "bridge_endpoint",
 )
