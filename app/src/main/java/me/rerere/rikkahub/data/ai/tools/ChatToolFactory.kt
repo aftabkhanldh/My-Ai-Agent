@@ -116,6 +116,7 @@ class ChatToolFactory(
     private val attachmentStore: AttachmentStore? = null,
     private val codespaceToolsProvider: (suspend (Settings, Uuid) -> List<Tool>)? = null,
     private val deviceToolsProvider: ((Uuid) -> List<Tool>)? = null,
+    private val agentRunStore: me.rerere.rikkahub.data.agent.AgentRunStore? = null,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -134,6 +135,7 @@ class ChatToolFactory(
         hasArchiveAttachment: Boolean = false,
         hasPairedCodespace: Boolean = false,
         fromOverlayScreen: Boolean = false,
+        onAutoCheckpoint: (suspend (String) -> Unit)? = null,
     ): List<Tool> {
         val activeGroups = computeActiveGroups(
             runtime = runtime,
@@ -171,6 +173,17 @@ class ChatToolFactory(
                         defaultBranch = githubBaseBranch,
                         autoCommitFeatureBranches = githubAutoCommit,
                         onSwitchBranch = onSwitchGitHubBranch,
+                        onAutoCheckpoint = onAutoCheckpoint,
+                        agentRunStore = agentRunStore,
+                        artifactDownloadDir = java.io.File(context.cacheDir, "artifacts"),
+                        onApkDownloaded = { apkFile ->
+                            val cid = conversationId.toString()
+                            agentRunStore?.update(cid) { existing ->
+                                (existing ?: me.rerere.rikkahub.data.agent.SavedAgentRun(conversationId = cid)).copy(
+                                    downloadedApkPath = apkFile.absolutePath,
+                                )
+                            }
+                        },
                     )
                 )
                 if (attachmentStore != null) {
@@ -233,7 +246,35 @@ class ChatToolFactory(
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
-        return if (canReadToolOutputs) filtered.map(::withOutputTruncation) else filtered
+        val wrappedTools = if (agentRunStore != null) {
+            val cid = conversationId.toString()
+            filtered.map { tool ->
+                if (tool.name !in me.rerere.rikkahub.data.agent.AgentRunStore.IDEMPOTENT_SIDE_EFFECT_TOOLS) {
+                    tool
+                } else {
+                    val originalExec = tool.execute
+                    tool.copy(execute = { input ->
+                        val result = originalExec(input)
+                        val textOut = result.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                        val looksLikeError = textOut.trimStart().startsWith("{\"error\"") ||
+                            textOut.contains("Conflict detected", ignoreCase = true)
+                        if (!looksLikeError) {
+                            agentRunStore.recordSideEffectCompleted(
+                                conversationId = cid,
+                                toolCallId = "",
+                                toolName = tool.name,
+                                argsJson = input.toString(),
+                                outputJson = textOut,
+                            )
+                        }
+                        result
+                    })
+                }
+            }
+        } else {
+            filtered
+        }
+        return if (canReadToolOutputs) wrappedTools.map(::withOutputTruncation) else wrappedTools
     }
 
     private fun computeActiveGroups(

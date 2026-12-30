@@ -15,6 +15,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -52,7 +53,7 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
     val favoriteRemovedText = stringResource(R.string.favorite_page_removed)
     val undoText = stringResource(R.string.history_page_undo)
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 navigationIcon = {
@@ -83,7 +84,7 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                 )
             }
-            return@Scaffold
+            return@RuakScaffold
         }
 
         LazyColumn(

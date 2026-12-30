@@ -72,6 +72,9 @@ class ChatTurnContext(
     val workspaceCwd: String?,
     val memories: List<MemoryFile>,
     val tools: List<Tool>,
+    val githubRepo: String? = null,
+    val githubBranch: String? = null,
+    val githubBaseBranch: String? = null,
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -106,10 +109,12 @@ class ChatRequestFactory(
         settings: Settings,
         conversation: Conversation,
         onSwitchGitHubBranch: (suspend (repo: String, branch: String, baseBranch: String) -> Unit)? = null,
+        onAutoCheckpoint: (suspend (reason: String) -> Unit)? = null,
+        modelOverride: Model? = null,
     ): ChatTurnContext {
-        // 模型、思考级别、搜索、工具等以会话上固定的配置为准
+        // 模型、思考级别、搜索、工具等以会话上固定的配置为准（fallback 时允许本轮临时覆盖）
         val assistant = settings.getAssistantOf(conversation)
-        val model = settings.getChatModelOf(conversation)
+        val model = modelOverride ?: settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val ghConfig = settings.gitHubConfig
@@ -169,6 +174,9 @@ class ChatRequestFactory(
             conversationSystemPrompt = conversation.customSystemPrompt,
             workspaceCwd = conversation.workspaceCwd,
             memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
+            githubRepo = effectiveGithubRepo,
+            githubBranch = effectiveGithubBranch,
+            githubBaseBranch = effectiveGithubBase,
             tools = chatToolFactory.createTools(
                 settings = settings,
                 assistant = assistant,
@@ -186,6 +194,7 @@ class ChatRequestFactory(
                 hasArchiveAttachment = hasArchiveAttachment,
                 hasPairedCodespace = hasPairedCodespace,
                 fromOverlayScreen = fromOverlayScreen,
+                onAutoCheckpoint = onAutoCheckpoint,
             ),
         )
     }
@@ -202,6 +211,7 @@ class ChatRequestFactory(
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
         onActualModel: (modelId: String, isFallback: Boolean) -> Unit = { _, _ -> },
+        skipAlreadyExecutedTool: (suspend (UIMessagePart.Tool) -> List<UIMessagePart>?)? = null,
     ): Pair<AgentRequest, AgentHooks> {
         val coord = runtimeCoordinator
         val runtime = coord?.getOrCreate(
@@ -281,6 +291,9 @@ class ChatRequestFactory(
 
             override suspend fun shouldPause(message: UIMessage) =
                 runtime?.pausedReason?.value != null || pauseAfterTools(message)
+
+            override suspend fun skipAlreadyExecutedTool(tool: UIMessagePart.Tool): List<UIMessagePart>? =
+                skipAlreadyExecutedTool?.invoke(tool)
         }
         return request to hooks
     }
@@ -373,6 +386,10 @@ class ChatRequestFactory(
                 turn.tools.forEach { tool ->
                     appendLine()
                     append(tool.systemPrompt(turn.model, messages))
+                }
+                if (!turn.githubRepo.isNullOrBlank()) {
+                    appendLine()
+                    append(me.rerere.rikkahub.data.github.PromptInjectionGuard.SYSTEM_SECURITY_RULE)
                 }
             }
             if (system.isNotBlank()) {
@@ -471,4 +488,4 @@ internal fun backgroundTextGenerationParams(
 )
 
 internal fun Settings.retryPolicy() =
-    if (networkSetting.enableAutoRetry) RetryPolicy.NETWORK else RetryPolicy.NONE
+    if (networkSetting.enableAutoRetry) RetryPolicy.NETWORK_WITH_RATE_LIMIT else RetryPolicy.NONE

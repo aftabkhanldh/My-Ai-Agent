@@ -51,6 +51,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -190,7 +191,7 @@ fun WorkspaceDetailPage(id: String) {
         vm.goUp()
     }
 
-    Scaffold(
+    RuakScaffold(
         topBar = {
             TopAppBar(
                 title = {

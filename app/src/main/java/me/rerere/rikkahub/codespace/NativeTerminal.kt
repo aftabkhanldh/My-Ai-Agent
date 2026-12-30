@@ -243,7 +243,8 @@ fun NativeTerminalPage(
     val bridgeState by bridgeManager.state.collectAsState()
     val scope = rememberCoroutineScope()
 
-    Scaffold(
+    val liveGlass = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    me.rerere.rikkahub.ui.theme.RuakScaffold(
         topBar = {
             TopAppBar(
                 title = { Text(if (agentMode) "Agent · $sessionName" else "Terminal · $sessionName") },
@@ -252,8 +253,13 @@ fun NativeTerminalPage(
                         Icon(HugeIcons.ArrowLeft01, contentDescription = "Back")
                     }
                 },
+                colors = if (liveGlass) androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.8f),
+                ) else androidx.compose.material3.TopAppBarDefaults.topAppBarColors(),
             )
-        }
+        },
+        containerColor = Color(0xFF0B0B0F),
     ) { padding ->
         val client = bridgeState.client
         if (client == null) {

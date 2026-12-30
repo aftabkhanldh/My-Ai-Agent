@@ -9,10 +9,12 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CancellationException
@@ -133,6 +135,9 @@ class SettingsStore internal constructor(
         // 自动压缩
         val ENABLE_AUTO_COMPRESS = booleanPreferencesKey("enable_auto_compress")
         val AUTO_COMPRESS_THRESHOLD = floatPreferencesKey("auto_compress_threshold")
+        val FALLBACK_MODEL_IDS = stringPreferencesKey("fallback_model_ids")
+        val TOKEN_BUDGET_PER_CONVERSATION = longPreferencesKey("token_budget_per_conversation")
+        val COST_BUDGET_USD_PER_CONVERSATION = doublePreferencesKey("cost_budget_usd_per_conversation")
 
         // 提供商
         val PROVIDERS = stringPreferencesKey("providers")

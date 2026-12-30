@@ -58,6 +58,11 @@ data class Settings(
     // 回复结束后上下文占用达到聊天模型上下文窗口的 autoCompressThreshold 时自动压缩历史
     val enableAutoCompress: Boolean = true,
     val autoCompressThreshold: Float = 0.8f,
+    // Ordered fallback chat model IDs used when primary model hits quota/rate-limit/timeout/stream errors.
+    val fallbackModelIds: List<Uuid> = emptyList(),
+    // Optional user-defined per-conversation budget warnings (0 = disabled). Never guesses remaining provider quota.
+    val tokenBudgetPerConversation: Long = 0L,
+    val costBudgetUsdPerConversation: Double = 0.0,
     val ocrModelId: Uuid = Uuid.random(),
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,
@@ -217,8 +222,8 @@ enum class ChainOfThoughtStyle {
 
 @Serializable
 data class DisplaySetting(
-    val userAvatar: Avatar = Avatar.Dummy,
-    val userNickname: String = "",
+    val userAvatar: Avatar = Avatar.Image(DEFAULT_USER_AVATAR_URI),
+    val userNickname: String = DEFAULT_USER_NICKNAME,
     val showUserAvatar: Boolean = true,
     val showAssistantBubble: Boolean = false,
     val splitAssistantBubbleByParagraph: Boolean = false,
@@ -246,6 +251,8 @@ data class DisplaySetting(
     val ttsOnlyReadOutsideBrackets: Boolean = false,
     val autoPlayTTSAfterGeneration: Boolean = false,
     val voiceModeListenWhileReplying: Boolean = true,
+    val voiceAutoSend: Boolean = false,
+    val voiceLanguageTag: String = "en-IN",
     val pasteLongTextAsFile: Boolean = false,
     val pasteLongTextThreshold: Int = 1000,
     val sendOnEnter: Boolean = false,
@@ -261,6 +268,10 @@ data class DisplaySetting(
     val enableVolumeKeyScroll: Boolean = false,
     val volumeKeyScrollRatio: Float = 1.0f,
     val conversationSortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
+    val liveAnimeEnabled: Boolean = false,
+    val liveAnimeStyle: String = "matrix",
+    val liveAnimeQuality: String = "medium",
+    val liveAnimeAnimatedBorder: Boolean = true,
 )
 
 @Serializable

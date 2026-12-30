@@ -30,6 +30,8 @@ private val ExtendDarkColors = darkExtendColors()
 val LocalExtendColors = compositionLocalOf { ExtendLightColors }
 
 val LocalDarkMode = compositionLocalOf { false }
+val LocalLiveAnimeEnabled = compositionLocalOf { false }
+val LocalLiveAnimeConfig = compositionLocalOf { LiveAnimeRuntimeConfig() }
 
 private val AMOLED_DARK_BACKGROUND = Color(0xFF000000)
 
@@ -46,6 +48,20 @@ fun RikkahubTheme(
     content: @Composable () -> Unit
 ) {
     val settings by rememberUserSettingsState()
+    val display = settings.displaySetting
+    val liveAnimeConfig = remember(
+        display.liveAnimeEnabled,
+        display.liveAnimeStyle,
+        display.liveAnimeQuality,
+        display.liveAnimeAnimatedBorder,
+    ) {
+        LiveAnimeRuntimeConfig(
+            enabled = display.liveAnimeEnabled,
+            style = LiveAnimeStyle.fromKey(display.liveAnimeStyle),
+            quality = LiveAnimeQuality.fromKey(display.liveAnimeQuality),
+            animatedBorder = display.liveAnimeAnimatedBorder,
+        )
+    }
 
     val darkTheme = when (colorMode) {
         ColorMode.SYSTEM -> isSystemInDarkTheme()
@@ -65,14 +81,19 @@ fun RikkahubTheme(
             theme.getColorScheme(dark = darkTheme)
         }
     }
-    val colorSchemeConverted = remember(darkTheme, amoledDarkMode, colorScheme) {
-        if (darkTheme && amoledDarkMode) {
+    val colorSchemeConverted = remember(darkTheme, amoledDarkMode, colorScheme, liveAnimeConfig.enabled, liveAnimeConfig.style) {
+        val base = if (darkTheme && amoledDarkMode) {
             colorScheme.copy(
                 background = AMOLED_DARK_BACKGROUND,
                 surface = AMOLED_DARK_BACKGROUND,
             )
         } else {
             colorScheme
+        }
+        if (liveAnimeConfig.enabled) {
+            LiveAnimePolicy.neonColorScheme(base, dark = darkTheme, style = liveAnimeConfig.style)
+        } else {
+            base
         }
     }
     val extendColors = if (darkTheme) ExtendDarkColors else ExtendLightColors
@@ -102,6 +123,8 @@ fun RikkahubTheme(
     CompositionLocalProvider(
         LocalDarkMode provides darkTheme,
         LocalExtendColors provides extendColors,
+        LocalLiveAnimeEnabled provides liveAnimeConfig.enabled,
+        LocalLiveAnimeConfig provides liveAnimeConfig,
         LocalOverscrollFactory provides null,
     ) {
         MaterialExpressiveTheme(

@@ -273,6 +273,10 @@ class BackupManager(
             filesDir = context.filesDir,
         )
 
+        /** Fast main-thread check so normal cold starts avoid spawning runBlocking(Dispatchers.IO). */
+        fun hasPendingRestore(context: Context): Boolean =
+            File(File(context.noBackupFilesDir, "backup-restore"), "pending").isDirectory
+
         /** Must finish before Koin, Room, SettingsStore or any background consumers are initialized. */
         suspend fun applyPendingRestore(context: Context, json: Json): Boolean = withContext(Dispatchers.IO) {
             pendingRestore(context).apply { settingsJson ->

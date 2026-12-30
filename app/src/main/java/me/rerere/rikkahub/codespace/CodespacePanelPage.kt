@@ -270,13 +270,17 @@ fun CodespacePanelPage() {
         )
     }
 
-    Scaffold(
+    val liveGlass = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    me.rerere.rikkahub.ui.theme.RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Codespace Native Panel") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
+                colors = if (liveGlass) TopAppBarDefaults.topAppBarColors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    scrolledContainerColor = me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.75f),
+                ) else CustomColors.topBarColors,
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),

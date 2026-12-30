@@ -37,7 +37,12 @@ fun rememberCustomAsrState(): CustomAsrState {
         CustomAsrStateImpl(context.applicationContext, httpClient)
     }
 
-    DisposableEffect(settings.selectedASRProviderId, settings.asrProviders) {
+    DisposableEffect(
+        settings.selectedASRProviderId,
+        settings.asrProviders,
+        settings.displaySetting.voiceLanguageTag,
+    ) {
+        asrState.updateLanguageTag(settings.displaySetting.voiceLanguageTag)
         asrState.updateProvider(settings.getSelectedASRProvider())
         onDispose { }
     }
@@ -63,6 +68,7 @@ private class CustomAsrStateImpl(
     private val httpClient: OkHttpClient
 ) : CustomAsrState {
     private var controller: ASRController? = null
+    private var languageTag: String = "en-IN"
     private val idleState = MutableStateFlow(ASRState())
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -79,9 +85,17 @@ private class CustomAsrStateImpl(
     override val state: StateFlow<ASRState>
         get() = controller?.state ?: idleState
 
+    fun updateLanguageTag(tag: String) {
+        languageTag = tag.ifBlank { "en-IN" }
+    }
+
     fun updateProvider(provider: ASRProviderSetting?) {
         controller?.dispose()
-        controller = provider?.let { createController(it) }
+        val cloudController = provider?.let { createController(it) }
+        controller = cloudController ?: me.rerere.rikkahub.voice.AndroidSpeechRecognizerController(
+            context = context,
+            languageTagProvider = { languageTag },
+        )
         if (controller == null) {
             idleState.value = ASRState()
         }
@@ -89,7 +103,7 @@ private class CustomAsrStateImpl(
 
     override fun start(onTranscriptChange: (String) -> Unit) {
         val result = audioManager.requestAudioFocus(audioFocusRequest)
-        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED || controller is me.rerere.rikkahub.voice.AndroidSpeechRecognizerController) {
             controller?.start(onTranscriptChange)
         }
     }

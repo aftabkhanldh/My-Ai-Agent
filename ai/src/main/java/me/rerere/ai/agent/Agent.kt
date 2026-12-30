@@ -64,6 +64,13 @@ interface AgentHooks {
      * 这时 [message] 上的工具调用都已经有结果，调用方可以在这里改写历史（比如压缩上下文）再开始下一次运行。
      */
     suspend fun shouldPause(message: UIMessage): Boolean = false
+
+    /**
+     * Optional idempotency hook called before executing an approved/auto tool.
+     * Returning a non-null output skips execution and records that cached output instead,
+     * preventing duplicate side effects (commit, PR, merge) after crash/resume.
+     */
+    suspend fun skipAlreadyExecutedTool(tool: UIMessagePart.Tool): List<UIMessagePart>? = null
 }
 
 data class StepRequest(
@@ -94,6 +101,13 @@ sealed interface AgentFinishReason {
 
     /** 达到 [AgentRequest.maxSteps]，最后一步调用的工具已经执行，但模型还没有回复 */
     data object StepLimitReached : AgentFinishReason
+
+    /** Malformed or unknown tool calls persisted past the automatic correction retry budget. */
+    data class ToolCallFailed(
+        val toolName: String,
+        val reason: String,
+        val attempts: Int,
+    ) : AgentFinishReason
 }
 
 /**

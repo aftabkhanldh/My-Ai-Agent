@@ -117,7 +117,12 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.SoundEffectPlayer
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.pages.chat.VoicePhase
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import me.rerere.rikkahub.ui.pages.chat.VoiceSessionState
+import me.rerere.rikkahub.ui.theme.liveAnimeBorder
+import me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor
+import me.rerere.rikkahub.ui.theme.ruakPressGlow
 import kotlin.uuid.Uuid
 
 @Composable
@@ -180,6 +185,7 @@ fun ChatInput(
     }
 
     val asr = LocalASRState.current
+    val tts = me.rerere.rikkahub.ui.context.LocalTTSState.current
     val asrState by asr.state.collectAsState()
     val hapticFeedback = LocalHapticFeedback.current
     val soundEffectPlayer: SoundEffectPlayer = koinInject()
@@ -189,6 +195,22 @@ fun ChatInput(
     val asrPermission = rememberPermissionState(PermissionRecordAudio)
     PermissionManager(permissionState = asrPermission)
     var asrBaseText by remember { mutableStateOf("") }
+    var lastAutoSentItemId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(asrState.voiceTurn.itemId, asrState.voiceTurn.isComplete) {
+        val turn = asrState.voiceTurn
+        if (
+            settings.displaySetting.voiceAutoSend &&
+            turn.isComplete &&
+            !turn.itemId.isNullOrBlank() &&
+            turn.itemId != lastAutoSentItemId &&
+            !turn.finalText.isNullOrBlank() &&
+            !state.isEditing() &&
+            !loading
+        ) {
+            lastAutoSentItemId = turn.itemId
+            sendMessage()
+        }
+    }
     LaunchedEffect(asrState.status) {
         when (asrState.status) {
             ASRStatus.Listening -> {
@@ -239,10 +261,16 @@ fun ChatInput(
                 onFinishEdit = onFinishEditQueuedMessage,
                 onResume = onResumeMessageQueue,
             )
+            val liveAnimeConfig = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(containerShape)
+                    .liveAnimeBorder(
+                        enabled = liveAnimeConfig.enabled,
+                        animated = liveAnimeConfig.animatedBorder,
+                        shape = containerShape,
+                    )
                     .chatInputHaze(
                         hazeState = hazeState,
                         displaySetting = settings.displaySetting,
@@ -251,8 +279,15 @@ fun ChatInput(
                     ),
                 shape = containerShape,
                 tonalElevation = 0.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else containerColor,
+                border = if (liveAnimeConfig.enabled) null else BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                ),
+                color = when {
+                    settings.displaySetting.enableBlurEffect -> Color.Transparent
+                    liveAnimeConfig.enabled -> ruakGlassSurfaceColor(0.58f)
+                    else -> containerColor
+                },
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -340,6 +375,7 @@ fun ChatInput(
                                     when (asrState.status) {
                                         ASRStatus.Listening -> asr.stop()
                                         ASRStatus.Idle, ASRStatus.Error -> {
+                                            tts.stop()
                                             if (!asrPermission.allRequiredPermissionsGranted) {
                                                 asrPermission.requestPermissions()
                                             } else {
@@ -397,6 +433,8 @@ private fun SendButton(
     modifier: Modifier = Modifier,
 ) {
     val showStop = loading && empty
+    val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    val interactionSource = remember { MutableInteractionSource() }
     val containerColor = when {
         showStop -> MaterialTheme.colorScheme.errorContainer
         empty -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -412,8 +450,11 @@ private fun SendButton(
         modifier = modifier
             .size(30.dp)
             .testTag("chat_send_button")
+            .ruakPressGlow(interactionSource = interactionSource, enabled = liveAnimeOn, cornerRadiusDp = 15f)
             .clip(CircleShape)
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 enabled = showStop || !empty,
                 onClick = onClick,
                 onLongClick = onLongClick,

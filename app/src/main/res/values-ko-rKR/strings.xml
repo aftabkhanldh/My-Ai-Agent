@@ -60,7 +60,7 @@
   <string name="assistant_page_current_assistant">현재 어시스턴트</string>
   <string name="assistant_page_custom_bodies">사용자 정의 본문</string>
   <string name="assistant_page_custom_headers">사용자 정의 헤더</string>
-  <string name="assistant_page_default_assistant">기본 어시스턴트</string>
+  <string name="assistant_page_default_assistant">RUAK AGENT</string>
   <string name="assistant_page_delete">삭제</string>
   <string name="assistant_page_delete_body">본문 삭제</string>
   <string name="assistant_page_delete_dialog_text">정말 이 어시스턴트를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.</string>
@@ -532,7 +532,7 @@
   <string name="safe_mode_copy">복사</string>
   <string name="safe_mode_crash_report">충돌 보고서</string>
   <string name="safe_mode_current_assistant">현재 어시스턴트: %s</string>
-  <string name="safe_mode_default_assistant">기본 비서</string>
+  <string name="safe_mode_default_assistant">RUAK AGENT</string>
   <string name="safe_mode_description">앱이 마지막 실행에서 충돌했습니다.</string>
   <string name="safe_mode_switch_assistant">어시스턴트 전환</string>
   <string name="safe_mode_title">안전 모드</string>

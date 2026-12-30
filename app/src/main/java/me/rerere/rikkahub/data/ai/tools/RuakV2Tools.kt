@@ -36,8 +36,6 @@ import me.rerere.rikkahub.data.github.deleteFile
 import me.rerere.rikkahub.data.github.getCommitDiff
 import me.rerere.rikkahub.data.github.getRepoMetadata
 import me.rerere.rikkahub.data.github.getRepoTree
-import me.rerere.rikkahub.data.github.listCommits
-import me.rerere.rikkahub.data.github.listReleases
 import me.rerere.rikkahub.data.github.listTags
 import me.rerere.rikkahub.data.github.mergeBranch
 import me.rerere.rikkahub.data.github.patchFile
@@ -329,7 +327,7 @@ fun createGitHubV2ExtraTools(
                 v2Text(
                     if (releases.isEmpty()) "No releases found."
                     else releases.joinToString("\n") {
-                        "${it.tagName} (${it.name})${if (it.prerelease) " [prerelease]" else ""} assets=${it.assets.joinToString()}"
+                        "${it.tagName} (${it.name})${if (it.prerelease) " [prerelease]" else ""} assets=${it.assetNames.joinToString()}"
                     }
                 )
             },
@@ -350,11 +348,11 @@ fun createGitHubV2ExtraTools(
                 val commits = gitHubClient.listCommits(
                     gitHubConfig,
                     resolveRepo(obj),
-                    ref = obj.v2Str("ref"),
+                    branch = obj.v2Str("ref")?.takeIf { it.isNotBlank() } ?: activeBranch.ifBlank { effectiveBase },
                     path = obj.v2Str("path"),
                     perPage = obj.v2Int("per_page") ?: 15,
                 )
-                v2Text(commits.joinToString("\n") { "${it.sha} ${it.date.take(10)} ${it.author}: ${it.message}" })
+                v2Text(commits.joinToString("\n") { "${it.sha.take(7)} ${it.date.take(10)} ${it.author}: ${it.message}" })
             },
         ),
         Tool(

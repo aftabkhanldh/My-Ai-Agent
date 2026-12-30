@@ -49,6 +49,7 @@ jobs:
           INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           VERSION_NAME=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -n1)
+          VERSION_CODE=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' app/build.gradle.kts | head -n1)
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           else
@@ -56,6 +57,7 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -92,47 +94,47 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$GITHUB_WORKSPACE/app/release.keystore"
+          chmod 600 "$GITHUB_WORKSPACE/app/release.keystore"
           {
             printf 'storeFile=%s\n' "$GITHUB_WORKSPACE/app/release.keystore"
             printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
             printf 'keyAlias=%s\n' "$KEY_ALIAS"
             printf 'keyPassword=%s\n' "$KEY_PASSWORD"
           } > "$GITHUB_WORKSPACE/local.properties"
+          chmod 600 "$GITHUB_WORKSPACE/local.properties"
 
       - name: Run unit tests
         run: |
           chmod +x gradlew
           ./gradlew test --stacktrace
 
-      - name: Build signed Release APK
+      - name: Build signed Release APK (armeabi-v7a only)
         env:
           GITHUB_OAUTH_CLIENT_ID: ${{ secrets.GITHUB_OAUTH_CLIENT_ID }}
         run: ./gradlew assembleGithubRelease --stacktrace
 
-      - name: Stage and verify release assets
+      - name: Stage and verify single armeabi-v7a release APK
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           ls -lh app/build/outputs/apk/github/release/
           bash scripts/verify-armv7-apk.sh app/build/outputs/apk/github/release
           mkdir -p dist
-          for f in app/build/outputs/apk/github/release/*-armeabi-v7a-release.apk; do
-            [ -f "$f" ] && cp "$f" "dist/ruak-agent-${TAG}-armeabi-v7a.apk"
-          done
-          for f in app/build/outputs/apk/github/release/*-arm64-v8a-release.apk; do
-            [ -f "$f" ] && cp "$f" "dist/ruak-agent-${TAG}-arm64-v8a.apk"
-          done
-          for f in app/build/outputs/apk/github/release/*-universal-release.apk; do
-            [ -f "$f" ] && cp "$f" "dist/ruak-agent-${TAG}-universal.apk"
-          done
+          cp app/build/outputs/apk/github/release/*-armeabi-v7a-release.apk "dist/ruak-agent-${TAG}-armeabi-v7a.apk"
           if [ -f app/build/outputs/mapping/githubRelease/mapping.txt ]; then
             cp app/build/outputs/mapping/githubRelease/mapping.txt "dist/mapping-${TAG}.txt"
           fi
           ls -lh dist
           test -f "dist/ruak-agent-${TAG}-armeabi-v7a.apk" || { echo "::error::Missing staged armeabi-v7a release APK!"; exit 1; }
-          test -f "dist/ruak-agent-${TAG}-arm64-v8a.apk" || { echo "::error::Missing staged arm64-v8a release APK!"; exit 1; }
-          test -f "dist/ruak-agent-${TAG}-universal.apk" || { echo "::error::Missing staged universal release APK!"; exit 1; }
           bash scripts/verify-armv7-apk.sh dist
+
+      - name: Upload signed Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-armeabi-v7a
+          path: dist/*-armeabi-v7a.apk
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -142,11 +144,11 @@ jobs:
           prerelease: ${{ inputs.prerelease }}
           generate_release_notes: true
           body: |
-            Signed **RUAK AGENT** release build from commit `${{ github.sha }}`.
+            Signed **RUAK AGENT** release build from commit `${{ github.sha }}` (versionCode `${{ steps.meta.outputs.version_code }}`).
 
-            - **armeabi-v7a APK** (for 32-bit ARM Android phones)
-            - **arm64-v8a APK** (for 64-bit ARM Android phones)
-            - **universal APK** (fallback for other/x86 devices)
+            - **armeabi-v7a APK** (single 32-bit ARM Android APK, target: Xiaomi Redmi 9A / Android 11)
+
+            > Note: Release builds use package ID `com.aftabkhanldh.aicoder`, separate from debug builds (`com.aftabkhanldh.aicoder.debug`). Run **Data Backup** before switching between debug and release builds.
           files: dist/*
 
       - name: Cleanup signing credentials

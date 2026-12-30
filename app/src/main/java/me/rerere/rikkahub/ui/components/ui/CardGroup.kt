@@ -46,6 +46,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.liveAnimeBorder
+import me.rerere.rikkahub.ui.theme.ruakPressGlow
 
 private val CardGroupCorner = 20.dp
 private val CardGroupItemSpacing = 2.dp
@@ -231,9 +233,18 @@ private fun CardGroupFormItem(
     count: Int,
     index: Int,
 ) {
+    val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    val liveAnimeConfig = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
+    val shape = cardGroupItemShape(index, count)
     Surface(
-        modifier = item.modifier.fillMaxWidth(),
-        shape = cardGroupItemShape(index, count),
+        modifier = item.modifier
+            .fillMaxWidth()
+            .liveAnimeBorder(
+                enabled = liveAnimeOn,
+                animated = liveAnimeConfig.animatedBorder,
+                shape = shape,
+            ),
+        shape = shape,
         color = CustomColors.listItemColors.containerColor,
     ) {
         Column(
@@ -278,6 +289,8 @@ private fun CardGroupListItem(
 ) {
     val isFirst = index == 0
     val isLast = index == count - 1
+    val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    val liveAnimeConfig = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -290,19 +303,28 @@ private fun CardGroupListItem(
         targetValue = if (isPressed || count == 1 || isLast) CardGroupCorner else CardGroupInnerCorner,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
     )
+    val itemShape = RoundedCornerShape(
+        topStart = topCorner,
+        topEnd = topCorner,
+        bottomStart = bottomCorner,
+        bottomEnd = bottomCorner,
+    )
 
     ListItem(
         headlineContent = item.headlineContent ?: {},
         modifier = item.modifier
             .fillMaxWidth()
-            .clip(
-                RoundedCornerShape(
-                    topStart = topCorner,
-                    topEnd = topCorner,
-                    bottomStart = bottomCorner,
-                    bottomEnd = bottomCorner,
-                )
+            .ruakPressGlow(
+                interactionSource = interactionSource,
+                enabled = liveAnimeOn && item.onClick != null,
+                cornerRadiusDp = if (count == 1 || isFirst || isLast) 20f else 4f,
             )
+            .liveAnimeBorder(
+                enabled = liveAnimeOn,
+                animated = liveAnimeConfig.animatedBorder,
+                shape = itemShape,
+            )
+            .clip(itemShape)
             .then(
                 if (item.onClick != null) {
                     Modifier.clickable(

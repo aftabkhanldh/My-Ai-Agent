@@ -20,17 +20,23 @@ android {
         }
     }
 
+    // AppBundle tasks usually contain "bundle" in their name
+    val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
+
     defaultConfig {
         applicationId = "com.aftabkhanldh.aicoder"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
+        versionCode = 12
         versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+        // AGP forbids setting both ndk.abiFilters and splits.abi filters for the same ABI when building APKs.
+        if (isBuildingBundle) {
+            ndk {
+                abiFilters += listOf("armeabi-v7a")
+            }
         }
 
         val ruakLocalProps = Properties().apply {
@@ -49,13 +55,12 @@ android {
 
     splits {
         abi {
-            // AppBundle tasks usually contain "bundle" in their name
-            //noinspection WrongGradleMethod
-            val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
             isEnable = !isBuildingBundle
-            reset()
-            include("armeabi-v7a", "arm64-v8a", "x86_64")
-            isUniversalApk = true
+            if (!isBuildingBundle) {
+                reset()
+                include("armeabi-v7a")
+                isUniversalApk = false
+            }
         }
     }
 
@@ -65,15 +70,15 @@ android {
             val localPropertiesFile = rootProject.file("local.properties")
 
             if (localPropertiesFile.exists()) {
-                localProperties.load(FileInputStream(localPropertiesFile))
+                FileInputStream(localPropertiesFile).use { localProperties.load(it) }
 
                 val storeFilePath = localProperties.getProperty("storeFile")
                 val storePasswordValue = localProperties.getProperty("storePassword")
                 val keyAliasValue = localProperties.getProperty("keyAlias")
                 val keyPasswordValue = localProperties.getProperty("keyPassword")
 
-                if (storeFilePath != null && storePasswordValue != null &&
-                    keyAliasValue != null && keyPasswordValue != null
+                if (!storeFilePath.isNullOrBlank() && !storePasswordValue.isNullOrBlank() &&
+                    !keyAliasValue.isNullOrBlank() && !keyPasswordValue.isNullOrBlank()
                 ) {
                     storeFile = file(storeFilePath)
                     storePassword = storePasswordValue
@@ -85,8 +90,9 @@ android {
     }
 
     buildTypes {
+        val releaseSigningConfig = signingConfigs.getByName("release")
         release {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = releaseSigningConfig
             optimization {
                 enable = true
             }
@@ -95,6 +101,10 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            // Reuse the configured permanent keystore for debug builds so CI updates install in place.
+            if (releaseSigningConfig.storeFile != null) {
+                signingConfig = releaseSigningConfig
+            }
             buildConfigField("String", "VERSION_NAME", "\"${android.defaultConfig.versionName}\"")
             buildConfigField("String", "VERSION_CODE", "\"${android.defaultConfig.versionCode}\"")
         }

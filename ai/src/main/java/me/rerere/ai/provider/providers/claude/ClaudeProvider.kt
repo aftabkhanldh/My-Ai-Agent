@@ -822,14 +822,21 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 }
 
                 "tool_use" -> {
-                    val id = block["id"]?.jsonPrimitive?.contentOrNull ?: ""
-                    val name = block["name"]?.jsonPrimitive?.contentOrNull ?: ""
-                    val input = block["input"]?.jsonObject ?: JsonObject(emptyMap())
+                    val usedIds = parts.filterIsInstance<UIMessagePart.Tool>().mapTo(mutableSetOf()) { it.toolCallId }
+                    val id = me.rerere.ai.agent.ToolCallNormalizer.normalizeToolCallId(
+                        rawId = block["id"]?.jsonPrimitiveOrNull?.contentOrNull,
+                        usedIds = usedIds,
+                        prefix = "claude_tool",
+                        index = usedIds.size,
+                    )
+                    val name = block["name"]?.jsonPrimitiveOrNull?.contentOrNull ?: ""
+                    val rawInput = block["input"]
+                    val inputStr = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(rawInput, json)
                     parts.add(
                         UIMessagePart.Tool(
                             toolCallId = id,
                             toolName = name,
-                            input = if (input.isEmpty()) "" else json.encodeToString(input),
+                            input = if (inputStr == "{}") "" else inputStr,
                             output = emptyList()
                         )
                     )

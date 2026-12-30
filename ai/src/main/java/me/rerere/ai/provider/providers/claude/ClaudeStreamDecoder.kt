@@ -70,11 +70,14 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
                             id = blockId,
                             toolName = contentBlock["name"]?.jsonPrimitive?.contentOrNull ?: "",
                         ))
-                        val input = contentBlock["input"]?.jsonObject
-                        if (input != null && input.isNotEmpty()) {
+                        val inputStr = me.rerere.ai.agent.ToolCallNormalizer.extractJsonString(
+                            contentBlock["input"],
+                            json,
+                        )
+                        if (inputStr.isNotEmpty() && inputStr != "{}") {
                             add(StreamChunk.ToolCallDelta(
                                 id = blockId,
-                                inputDelta = json.encodeToString(input),
+                                inputDelta = inputStr,
                             ))
                         }
                     }
@@ -110,7 +113,7 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
             }
 
             if (event.event == "content_block_delta" && index != null) {
-                val block = blocks[index] ?: error("Unknown content block index: $index")
+                val block = blocks[index] ?: return@buildList
                 val delta = dataJson["delta"]?.jsonObject ?: JsonObject(emptyMap())
                 when (delta["type"]?.jsonPrimitive?.contentOrNull) {
                     "text_delta" -> add(StreamChunk.TextDelta(
@@ -143,7 +146,7 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
             }
 
             if (event.event == "content_block_stop" && index != null) {
-                val block = blocks.remove(index) ?: error("Unknown content block index: $index")
+                val block = blocks.remove(index) ?: return@buildList
                 endBlock(block)?.let(::add)
             }
         }

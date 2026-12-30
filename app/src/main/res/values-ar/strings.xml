@@ -67,7 +67,7 @@
   <string name="assistant_page_current_assistant">المساعد الحالي</string>
   <string name="assistant_page_custom_bodies">جسم مخصص</string>
   <string name="assistant_page_custom_headers">ترويسات مخصصة</string>
-  <string name="assistant_page_default_assistant">المساعد الافتراضي</string>
+  <string name="assistant_page_default_assistant">RUAK AGENT</string>
   <string name="assistant_page_delete">حذف</string>
   <string name="assistant_page_delete_body">حذف الجسم</string>
   <string name="assistant_page_delete_dialog_text">هل أنت متأكد من أنك تريد حذف هذا المساعد؟ لا يمكن التراجع عن هذا الإجراء.</string>
@@ -636,7 +636,7 @@
   <string name="safe_mode_copy">نسخ</string>
   <string name="safe_mode_crash_report">تقرير التعطل</string>
   <string name="safe_mode_current_assistant">المساعد الحالي: %s</string>
-  <string name="safe_mode_default_assistant">المساعد الافتراضي</string>
+  <string name="safe_mode_default_assistant">RUAK AGENT</string>
   <string name="safe_mode_description">تعطل التطبيق عند آخر تشغيل.</string>
   <string name="safe_mode_enter_app">دخول التطبيق</string>
   <string name="safe_mode_switch_assistant">تبديل المساعد</string>

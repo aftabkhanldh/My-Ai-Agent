@@ -195,13 +195,17 @@ fun PermissionsCenterPage() {
     val states = remember(refresh) { AgentPermission.entries.map { it to PermissionProbe.state(context, it) } }
     val (grantedCount, totalCount) = remember(refresh) { accessSummary(context) }
 
-    Scaffold(
+    val liveGlass = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    me.rerere.rikkahub.ui.theme.RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Permissions & Agent Access ($grantedCount/$totalCount)") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
+                colors = if (liveGlass) TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.75f),
+                ) else CustomColors.topBarColors,
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),

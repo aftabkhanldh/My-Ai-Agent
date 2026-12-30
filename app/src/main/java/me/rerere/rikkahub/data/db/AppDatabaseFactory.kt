@@ -38,8 +38,14 @@ internal object AppDatabaseFactory {
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
-                    // 旧版本搜索用 jieba 分词，会把词典解压到这里（约 14MB），现在不再需要
-                    File(context.filesDir, "simple_dict").takeIf { it.exists() }?.deleteRecursively()
+                    // Legacy jieba dict (~14MB) cleanup must not block cold-start DB open on slow eMMC.
+                    val legacyDict = File(context.filesDir, "simple_dict")
+                    if (legacyDict.exists()) {
+                        Thread({ runCatching { legacyDict.deleteRecursively() } }, "ruak-dict-cleanup").apply {
+                            priority = Thread.MIN_PRIORITY
+                            start()
+                        }
+                    }
                     createMessageFtsTables(db)
                 }
             })

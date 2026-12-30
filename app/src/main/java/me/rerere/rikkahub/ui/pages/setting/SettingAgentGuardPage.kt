@@ -54,13 +54,17 @@ fun SettingAgentGuardPage(vm: SettingVM = koinViewModel()) {
         mutableStateOf(settings.agentV2Config.sensitivePackages.joinToString(", "))
     }
 
-    Scaffold(
+    val liveGlass = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    me.rerere.rikkahub.ui.theme.RuakScaffold(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Agent Guard & V2") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
+                colors = if (liveGlass) TopAppBarDefaults.topAppBarColors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    scrolledContainerColor = me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.75f),
+                ) else CustomColors.topBarColors,
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),

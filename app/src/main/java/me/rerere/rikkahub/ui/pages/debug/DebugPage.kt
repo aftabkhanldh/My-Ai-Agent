@@ -24,6 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -80,7 +81,7 @@ private enum class DebugTab(
 
 @Composable
 fun DebugPage(vm: DebugVM = koinViewModel()) {
-    Scaffold(
+    RuakScaffold(
         topBar = {
             TopAppBar(
                 title = {

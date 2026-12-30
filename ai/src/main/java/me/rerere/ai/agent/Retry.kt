@@ -53,6 +53,30 @@ data class RetryPolicy(
                 }
             },
         )
+
+        /**
+         * Resilient policy for coding-agent turns: retries IO/stream drops, OpenRouter admission
+         * timeouts, and transient (non-quota) 429 rate limits with backoff capped at 60s.
+         */
+        val NETWORK_WITH_RATE_LIMIT = RetryPolicy(
+            maxRetries = 3,
+            retryOn = { error ->
+                if (error is IOException || error.isAdmissionTimeout()) return@RetryPolicy true
+                val classified = ProviderErrorClassifier.classify(error)
+                classified.kind == ProviderErrorKind.RATE_LIMITED ||
+                    classified.kind == ProviderErrorKind.TIMEOUT ||
+                    classified.kind == ProviderErrorKind.STREAM_INTERRUPTED
+            },
+            delayFor = { error, retry ->
+                val retryAfter = (error as? HttpException)?.retryAfter?.coerceAtMost(MaxRetryAfter)
+                if (retryAfter != null) return@RetryPolicy retryAfter
+                if (error.isAdmissionTimeout() || (error is HttpException && error.statusCode == 429)) {
+                    AdmissionRetryDelays[(retry - 1).coerceAtMost(AdmissionRetryDelays.lastIndex)]
+                } else {
+                    null
+                }
+            },
+        )
     }
 }
 

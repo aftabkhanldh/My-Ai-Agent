@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -197,7 +201,30 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     // 但等待审批（要看清批准的是什么）、被拒绝（拒绝原因）、有图片输出时必须直接显示
     val alwaysShowContent = isPending || isDenied || images.isNotEmpty()
 
-    ControlledChainOfThoughtStep(
+    val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
+    val liveAnimeConfig = me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig.current
+    val livePalette = me.rerere.rikkahub.ui.theme.LiveAnimePolicy.paletteFor(liveAnimeConfig.style)
+    val terminalBorder = when {
+        failed -> androidx.compose.ui.graphics.Color(0xFFFF4D6D).copy(alpha = 0.72f)
+        loading -> livePalette.primary.copy(alpha = 0.78f)
+        isPending -> androidx.compose.ui.graphics.Color(0xFFFFBE4A).copy(alpha = 0.78f)
+        else -> livePalette.primary.copy(alpha = 0.36f)
+    }
+    Box(
+        modifier = if (liveAnimeOn) {
+            Modifier
+                .fillMaxWidth()
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                .background(me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.58f))
+                .border(
+                    width = 1.dp,
+                    color = terminalBorder,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                )
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        } else Modifier
+    ) {
+    this@ChatMessageToolStep.ControlledChainOfThoughtStep(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         contentVisible = expanded || alwaysShowContent,
@@ -215,15 +242,17 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     },
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = stepIconTint(failed = failed),
+                    tint = if (liveAnimeOn && !failed) livePalette.primary else stepIconTint(failed = failed),
                 )
             }
         },
         label = {
             Text(
-                text = renderer.title(context),
-                style = stepLabelTextStyle,
-                color = stepLabelColor(failed = failed),
+                text = if (liveAnimeOn) "> ${renderer.title(context)}" else renderer.title(context),
+                style = if (liveAnimeOn) {
+                    stepLabelTextStyle.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                } else stepLabelTextStyle,
+                color = if (liveAnimeOn && !failed) livePalette.primary else stepLabelColor(failed = failed),
                 modifier = Modifier.shimmer(isLoading = loading),
                 maxLines = stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
@@ -304,6 +333,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             null
         },
     )
+    }
 
     if (showDenyDialog && onToolApproval != null) {
         ToolDenyReasonDialog(

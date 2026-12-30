@@ -362,6 +362,7 @@ class GitHubApiClient(
         repoDefaultBranch: String?,
         commitMessage: String,
         changes: List<GitHubStagedChange>,
+        checkConflicts: Boolean = true,
     ): GitHubCommitResult = withContext(Dispatchers.IO) {
         require(changes.isNotEmpty()) { "No staged changes to commit" }
         val message = commitMessage.trim()
@@ -407,6 +408,13 @@ class GitHubApiClient(
             ?.takeIf { it.isNotBlank() }
             ?: throw IOException("Failed to resolve base tree SHA")
 
+        if (checkConflicts) {
+            val conflicts = detectRemoteConflicts(config, repo, branch, changes)
+            if (conflicts.isNotEmpty()) {
+                throw GitHubConflictException(conflicts)
+            }
+        }
+
         val blobShas = mutableMapOf<String, String>()
         changes.filter { it.changeType != GitHubChangeType.DELETE }.forEach { change ->
             val blobPayload = buildJsonObject {
@@ -447,6 +455,52 @@ class GitHubApiClient(
             htmlUrl = htmlUrl,
             fileCount = changes.size,
         )
+    }
+
+    /**
+     * Checks whether any staged EDIT/DELETE file changed on the remote branch since it was read.
+     * Returns a list of conflicting files rather than silently overwriting remote edits.
+     */
+    suspend fun detectRemoteConflicts(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        branch: String,
+        changes: List<GitHubStagedChange>,
+    ): List<GitHubFileConflict> = withContext(Dispatchers.IO) {
+        val repoPath = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}"
+        val conflicts = mutableListOf<GitHubFileConflict>()
+        for (change in changes) {
+            if (change.changeType == GitHubChangeType.CREATE) continue
+            val baseSha = change.baseSha?.takeIf { it.isNotBlank() } ?: continue
+            val remoteCheck = runCatching {
+                val body = executeGet(config, "$repoPath/contents/${encPath(change.path)}?ref=${encQuery(branch)}")
+                json.parseToJsonElement(body).jsonObject.stringOrNull("sha")
+            }
+            val remoteSha = remoteCheck.getOrNull()
+            if (remoteCheck.isFailure) {
+                val msg = remoteCheck.exceptionOrNull()?.message.orEmpty()
+                if (msg.contains("404") || msg.contains("Not Found", ignoreCase = true)) {
+                    conflicts.add(
+                        GitHubFileConflict(
+                            path = change.path,
+                            baseSha = baseSha,
+                            remoteSha = null,
+                            message = "File was deleted on remote branch '$branch' after you staged edits.",
+                        )
+                    )
+                }
+            } else if (!remoteSha.isNullOrBlank() && remoteSha != baseSha) {
+                conflicts.add(
+                    GitHubFileConflict(
+                        path = change.path,
+                        baseSha = baseSha,
+                        remoteSha = remoteSha,
+                        message = "Remote changed (${baseSha.take(7)} -> ${remoteSha.take(7)}). Re-read file before committing.",
+                    )
+                )
+            }
+        }
+        conflicts
     }
 
     suspend fun createPullRequest(
@@ -769,14 +823,361 @@ class GitHubApiClient(
         okHttpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
-                throw parseApiError(response.code, body)
+                throw parseApiError(response.code, body, response, "/actions/runs/$runId/rerun-failed-jobs")
             }
         }
     }
 
+    suspend fun cancelWorkflowRun(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        runId: Long,
+    ): Unit = withContext(Dispatchers.IO) {
+        require(runId > 0L) { "runId must be positive" }
+        val path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/actions/runs/$runId/cancel"
+        val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
+            .newBuilder()
+            .post("{}".toRequestBody(jsonMediaType))
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful && response.code != 202) {
+                throw parseApiError(response.code, body, response, path)
+            }
+        }
+    }
+
+    suspend fun getWorkflowRun(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        runId: Long,
+    ): GitHubWorkflowRun = withContext(Dispatchers.IO) {
+        require(runId > 0L) { "runId must be positive" }
+        val body = executeGet(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/actions/runs/$runId",
+        )
+        val obj = json.parseToJsonElement(body).jsonObject
+        GitHubWorkflowRun(
+            id = obj.long("id"),
+            name = obj.string("name"),
+            displayTitle = obj.string("display_title").ifBlank { obj.string("name") },
+            headBranch = obj.string("head_branch"),
+            headSha = obj.string("head_sha"),
+            event = obj.string("event"),
+            status = obj.string("status"),
+            conclusion = obj.stringOrNull("conclusion"),
+            htmlUrl = obj.string("html_url"),
+            runNumber = obj.int("run_number"),
+            createdAt = obj.string("created_at"),
+            updatedAt = obj.string("updated_at"),
+        )
+    }
+
+    suspend fun listWorkflowArtifacts(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        runId: Long,
+    ): List<GitHubArtifact> = withContext(Dispatchers.IO) {
+        val body = executeGet(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/actions/runs/$runId/artifacts?per_page=30",
+        )
+        val items = json.parseToJsonElement(body).jsonObject["artifacts"]?.jsonArray ?: return@withContext emptyList()
+        items.map { item ->
+            val obj = item.jsonObject
+            GitHubArtifact(
+                id = obj.long("id"),
+                name = obj.string("name"),
+                sizeInBytes = obj.long("size_in_bytes"),
+                expired = obj.boolean("expired"),
+                archiveDownloadUrl = obj.string("archive_download_url"),
+                createdAt = obj.string("created_at"),
+            )
+        }
+    }
+
+    /**
+     * Streams a GitHub Actions artifact zip directly to disk (safe for 2 GB RAM devices) and
+     * extracts the first `.apk` entry into [destDir]. Returns the extracted APK file.
+     */
+    suspend fun downloadArtifactApk(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        artifactId: Long,
+        destDir: java.io.File,
+    ): java.io.File = withContext(Dispatchers.IO) {
+        require(artifactId > 0L) { "artifactId must be positive" }
+        if (!destDir.exists()) destDir.mkdirs()
+        val zipFile = java.io.File(destDir, "artifact-$artifactId.zip")
+        val path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/actions/artifacts/$artifactId/zip"
+        val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw parseApiError(response.code, response.body.string(), response, path)
+            }
+            var total = 0L
+            val buf = ByteArray(16 * 1024)
+            response.body.byteStream().use { input ->
+                zipFile.outputStream().use { out ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n == -1) break
+                        total += n
+                        if (total > MAX_APK_ARTIFACT_BYTES) {
+                            throw IOException("Artifact exceeds 150 MB safety limit for mobile download.")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+        }
+        try {
+            var extractedApk: java.io.File? = null
+            ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val baseName = java.io.File(entry.name).name
+                    if (!entry.isDirectory && baseName.endsWith(".apk", ignoreCase = true)) {
+                        val outFile = java.io.File(destDir, baseName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                        var written = 0L
+                        val buf = ByteArray(16 * 1024)
+                        outFile.outputStream().use { out ->
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n == -1) break
+                                written += n
+                                if (written > MAX_APK_ARTIFACT_BYTES) {
+                                    throw IOException("Extracted APK exceeds 150 MB safety limit.")
+                                }
+                                out.write(buf, 0, n)
+                            }
+                        }
+                        extractedApk = outFile
+                        zis.closeEntry()
+                        break
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+            extractedApk ?: throw IOException("No .apk file found inside artifact archive.")
+        } finally {
+            runCatching { if (zipFile.exists()) zipFile.delete() }
+        }
+    }
+
+    suspend fun compareBranches(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        base: String,
+        head: String,
+    ): GitHubCompareResult = withContext(Dispatchers.IO) {
+        val body = executeGet(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/compare/${encPath(base)}...${encPath(head)}",
+        )
+        val obj = json.parseToJsonElement(body).jsonObject
+        val files = obj["files"]?.jsonArray?.mapNotNull { it.jsonObject.stringOrNull("filename") }.orEmpty()
+        GitHubCompareResult(
+            base = base,
+            head = head,
+            status = obj.string("status"),
+            aheadBy = obj.int("ahead_by"),
+            behindBy = obj.int("behind_by"),
+            totalCommits = obj.int("total_commits"),
+            changedFiles = files.take(100),
+            htmlUrl = obj.string("html_url"),
+        )
+    }
+
+    suspend fun listCommits(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        branch: String,
+        path: String? = null,
+        perPage: Int = 20,
+    ): List<GitHubCommitEntry> = withContext(Dispatchers.IO) {
+        val pathFilter = path?.trim()?.takeIf { it.isNotEmpty() }?.let { "&path=${encQuery(it)}" }.orEmpty()
+        val body = executeGet(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/commits?sha=${encQuery(branch)}&per_page=${perPage.coerceIn(1, 50)}$pathFilter",
+        )
+        json.parseToJsonElement(body).jsonArray.map { elem ->
+            val obj = elem.jsonObject
+            val commit = obj["commit"]?.jsonObject
+            val author = commit?.get("author")?.jsonObject
+            GitHubCommitEntry(
+                sha = obj.string("sha"),
+                message = commit?.string("message").orEmpty().lineSequence().firstOrNull().orEmpty(),
+                author = author?.string("name").orEmpty(),
+                date = author?.string("date").orEmpty(),
+                htmlUrl = obj.string("html_url"),
+            )
+        }
+    }
+
+    suspend fun getCommitFilesAndParents(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        commitSha: String,
+    ): Pair<List<String>, List<GitHubCommitFileDelta>> = withContext(Dispatchers.IO) {
+        val body = executeGet(
+            config = config,
+            path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/commits/${encSeg(commitSha)}",
+        )
+        val obj = json.parseToJsonElement(body).jsonObject
+        val parents = obj["parents"]?.jsonArray?.mapNotNull { it.jsonObject.stringOrNull("sha") }.orEmpty()
+        val files = obj["files"]?.jsonArray?.map { elem ->
+            val f = elem.jsonObject
+            GitHubCommitFileDelta(
+                path = f.string("filename"),
+                status = f.string("status"),
+                previousPath = f.stringOrNull("previous_filename"),
+                additions = f.int("additions"),
+                deletions = f.int("deletions"),
+                patch = f.string("patch"),
+            )
+        }.orEmpty()
+        parents to files
+    }
+
+    suspend fun getPullRequestDiff(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        prNumber: Int,
+        maxChars: Int = 24_000,
+    ): String = withContext(Dispatchers.IO) {
+        val path = "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/pulls/$prNumber"
+        val request = buildRequest(config.apiBaseUrl, path, config.accessToken, accept = "application/vnd.github.v3.diff")
+        okHttpClient.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                throw parseApiError(response.code, body, response, path)
+            }
+            body.take(maxChars)
+        }
+    }
+
+    suspend fun listPullRequestComments(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        prNumber: Int,
+    ): List<GitHubComment> = withContext(Dispatchers.IO) {
+        val issueComments = listIssueComments(config, repo, prNumber)
+        val reviewComments = runCatching {
+            val body = executeGet(
+                config,
+                "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/pulls/$prNumber/comments?per_page=40",
+            )
+            json.parseToJsonElement(body).jsonArray.map { parseComment(it.jsonObject) }
+        }.getOrDefault(emptyList())
+        (issueComments + reviewComments).sortedBy { it.createdAt }
+    }
+
+    suspend fun listIssues(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        state: String = "open",
+        perPage: Int = 20,
+    ): List<GitHubIssue> = withContext(Dispatchers.IO) {
+        val body = executeGet(
+            config,
+            "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/issues?state=${encQuery(state)}&per_page=${perPage.coerceIn(1, 50)}",
+        )
+        json.parseToJsonElement(body).jsonArray
+            .filter { it.jsonObject["pull_request"] == null }
+            .map { parseIssue(it.jsonObject) }
+    }
+
+    suspend fun getIssue(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        issueNumber: Int,
+    ): GitHubIssue = withContext(Dispatchers.IO) {
+        val body = executeGet(config, "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/issues/$issueNumber")
+        parseIssue(json.parseToJsonElement(body).jsonObject)
+    }
+
+    suspend fun listIssueComments(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        issueNumber: Int,
+    ): List<GitHubComment> = withContext(Dispatchers.IO) {
+        val body = executeGet(
+            config,
+            "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/issues/$issueNumber/comments?per_page=40",
+        )
+        json.parseToJsonElement(body).jsonArray.map { parseComment(it.jsonObject) }
+    }
+
+    suspend fun createIssue(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        title: String,
+        body: String,
+        labels: List<String> = emptyList(),
+    ): GitHubIssue = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("title", title.trim())
+            put("body", body)
+            if (labels.isNotEmpty()) {
+                put("labels", buildJsonArray { labels.forEach { add(JsonPrimitive(it)) } })
+            }
+        }
+        val resp = executePost(
+            config,
+            "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/issues",
+            payload.toString(),
+        )
+        parseIssue(json.parseToJsonElement(resp).jsonObject)
+    }
+
+    suspend fun commentOnIssue(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        issueNumber: Int,
+        body: String,
+    ): GitHubComment = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject { put("body", body) }
+        val resp = executePost(
+            config,
+            "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/issues/$issueNumber/comments",
+            payload.toString(),
+        )
+        parseComment(json.parseToJsonElement(resp).jsonObject)
+    }
+
+    suspend fun listReleases(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        perPage: Int = 15,
+    ): List<GitHubRelease> = withContext(Dispatchers.IO) {
+        val body = executeGet(
+            config,
+            "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/releases?per_page=${perPage.coerceIn(1, 30)}",
+        )
+        json.parseToJsonElement(body).jsonArray.map { parseRelease(it.jsonObject) }
+    }
+
+    suspend fun getRelease(
+        config: GitHubConfig,
+        repo: GitHubRepoRef,
+        tagOrLatest: String = "latest",
+    ): GitHubRelease = withContext(Dispatchers.IO) {
+        val clean = tagOrLatest.trim().ifEmpty { "latest" }
+        val suffix = if (clean.equals("latest", ignoreCase = true)) {
+            "latest"
+        } else {
+            "tags/${encSeg(clean)}"
+        }
+        val body = executeGet(config, "/repos/${encSeg(repo.owner)}/${encSeg(repo.repo)}/releases/$suffix")
+        parseRelease(json.parseToJsonElement(body).jsonObject)
+    }
+
     internal fun executeGet(config: GitHubConfig, path: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
-        return executeText(request)
+        return executeText(request, path)
     }
 
     internal fun executePost(config: GitHubConfig, path: String, bodyJson: String): String {
@@ -784,7 +1185,7 @@ class GitHubApiClient(
             .newBuilder()
             .post(bodyJson.toRequestBody(jsonMediaType))
             .build()
-        return executeText(request)
+        return executeText(request, path)
     }
 
     internal fun executePatch(config: GitHubConfig, path: String, bodyJson: String): String {
@@ -792,7 +1193,7 @@ class GitHubApiClient(
             .newBuilder()
             .patch(bodyJson.toRequestBody(jsonMediaType))
             .build()
-        return executeText(request)
+        return executeText(request, path)
     }
 
     internal fun executePut(config: GitHubConfig, path: String, bodyJson: String): String {
@@ -800,7 +1201,7 @@ class GitHubApiClient(
             .newBuilder()
             .put(bodyJson.toRequestBody(jsonMediaType))
             .build()
-        return executeText(request)
+        return executeText(request, path)
     }
 
     internal fun executeDelete(config: GitHubConfig, path: String): String {
@@ -808,14 +1209,14 @@ class GitHubApiClient(
             .newBuilder()
             .delete()
             .build()
-        return executeText(request)
+        return executeText(request, path)
     }
 
-    internal fun executeText(request: Request): String {
+    internal fun executeText(request: Request, path: String = ""): String {
         okHttpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
-                throw parseApiError(response.code, body)
+                throw parseApiError(response.code, body, response, path)
             }
             return body
         }
@@ -851,14 +1252,60 @@ class GitHubApiClient(
         updatedAt = obj.string("updated_at"),
     )
 
-    internal fun parseApiError(statusCode: Int, rawBody: String): GitHubApiException {
+    private fun parseComment(obj: JsonObject): GitHubComment = GitHubComment(
+        id = obj.long("id"),
+        author = (obj["user"] as? JsonObject)?.string("login").orEmpty(),
+        body = obj.string("body"),
+        createdAt = obj.string("created_at"),
+        htmlUrl = obj.string("html_url"),
+        path = obj.stringOrNull("path"),
+        line = (obj["line"] as? JsonPrimitive)?.intOrNull,
+    )
+
+    private fun parseIssue(obj: JsonObject): GitHubIssue = GitHubIssue(
+        number = obj.int("number"),
+        title = obj.string("title"),
+        body = obj.string("body"),
+        state = obj.string("state"),
+        author = (obj["user"] as? JsonObject)?.string("login").orEmpty(),
+        labels = (obj["labels"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.stringOrNull("name") }.orEmpty(),
+        commentsCount = obj.int("comments"),
+        htmlUrl = obj.string("html_url"),
+        createdAt = obj.string("created_at"),
+        updatedAt = obj.string("updated_at"),
+    )
+
+    private fun parseRelease(obj: JsonObject): GitHubRelease = GitHubRelease(
+        id = obj.long("id"),
+        tagName = obj.string("tag_name"),
+        name = obj.string("name").ifBlank { obj.string("tag_name") },
+        body = obj.string("body"),
+        draft = obj.boolean("draft"),
+        prerelease = obj.boolean("prerelease"),
+        htmlUrl = obj.string("html_url"),
+        publishedAt = obj.string("published_at"),
+        assetNames = obj["assets"]?.jsonArray?.mapNotNull { it.jsonObject.stringOrNull("name") }.orEmpty(),
+    )
+
+    internal fun parseApiError(
+        statusCode: Int,
+        rawBody: String,
+        response: okhttp3.Response? = null,
+        requestPath: String = "",
+    ): GitHubApiException {
         val messageFromJson = runCatching {
             json.parseToJsonElement(rawBody).jsonObject.stringOrNull("message")
         }.getOrNull()
+        val missingHint = suggestMissingPermission(
+            statusCode = statusCode,
+            requestPath = requestPath,
+            acceptedPermissionsHeader = response?.header("X-Accepted-GitHub-Permissions"),
+            acceptedScopesHeader = response?.header("X-Accepted-OAuth-Scopes"),
+        )
         val hint = when (statusCode) {
             401 -> "Authentication failed — check or regenerate your GitHub token."
-            403 -> "Forbidden — verify token permissions/scopes or API rate limit."
-            404 -> "Not found — check repository/branch name and token access."
+            403 -> missingHint ?: "Forbidden — verify fine-grained PAT permissions or API rate limit."
+            404 -> missingHint ?: "Not found — check repository/branch name and token access."
             409 -> "Conflict — branch moved or repository is empty."
             422 -> "Validation failed."
             else -> ""
@@ -980,6 +1427,37 @@ class GitHubApiClient(
         private const val MAX_SINGLE_LOG_BYTES = 2 * 1024 * 1024
         private const val MAX_EXTRACTED_LOG_BYTES = 6 * 1024 * 1024
         private const val MAX_ZIP_ENTRIES = 40
+        private const val MAX_APK_ARTIFACT_BYTES = 150L * 1024 * 1024
+
+        fun suggestMissingPermission(
+            statusCode: Int,
+            requestPath: String,
+            acceptedPermissionsHeader: String? = null,
+            acceptedScopesHeader: String? = null,
+        ): String? {
+            if (statusCode != 403 && statusCode != 404) return null
+            if (!acceptedPermissionsHeader.isNullOrBlank()) {
+                return "Missing fine-grained PAT permission(s): ${acceptedPermissionsHeader.trim()}. " +
+                    "Update your token permissions and limit access to selected repos only."
+            }
+            val lower = requestPath.lowercase()
+            val guessed = when {
+                lower.contains(".github/workflows") -> "Workflows: Read and write"
+                lower.contains("/actions/") -> "Actions: Read and write"
+                lower.contains("/pulls") -> "Pull requests: Read and write"
+                lower.contains("/issues") -> "Issues: Read and write"
+                lower.contains("/releases") -> "Contents: Read"
+                lower.contains("/contents") || lower.contains("/git/") || lower.contains("/compare") || lower.contains("/commits") ->
+                    "Contents: Read and write"
+                !acceptedScopesHeader.isNullOrBlank() -> "OAuth scope(s): ${acceptedScopesHeader.trim()}"
+                else -> null
+            } ?: return null
+            return if (statusCode == 403) {
+                "Missing fine-grained PAT permission: $guessed (limit PAT to chosen repos only)."
+            } else {
+                "Not found — verify repo/branch exists and your fine-grained PAT includes $guessed."
+            }
+        }
 
         internal fun buildGitTreePayload(
             baseTreeSha: String,

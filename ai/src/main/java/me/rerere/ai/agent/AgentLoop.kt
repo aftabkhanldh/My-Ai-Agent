@@ -46,6 +46,8 @@ internal class AgentLoop(
         }
     }
 
+    private var exhaustedToolFailure: AgentFinishReason.ToolCallFailed? = null
+
     suspend fun run() {
         var steps = 0
         while (true) {
@@ -56,6 +58,10 @@ internal class AgentLoop(
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
                 executeTools()
                 toolsExecuted = true
+                exhaustedToolFailure?.let { failure ->
+                    exhaustedToolFailure = null
+                    return finish(failure)
+                }
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)
             }
@@ -67,7 +73,7 @@ internal class AgentLoop(
         }
     }
 
-    // Tracks consecutive malformed-argument responses per tool so the model gets 1 schema-correction retry.
+    // Tracks consecutive malformed-argument or unknown-tool failures per tool so the model gets max 2 retries.
     private val consecutiveMalformedByTool = mutableMapOf<String, Int>()
 
     // 新的工具调用按定义判断是否需要审批，需要的标为 Pending；返回仍在等待审批的调用
@@ -110,7 +116,71 @@ internal class AgentLoop(
         } else {
             generate(step.messages, params, base)
         }
-        update(hooks.finishStep(generated, newPartsFrom = base.parts.size).copy(finishedAt = now()))
+        val normalized = normalizeGeneratedStepTools(generated, base.parts.size)
+        update(hooks.finishStep(normalized, newPartsFrom = base.parts.size).copy(finishedAt = now()))
+    }
+
+    private fun normalizeGeneratedStepTools(generated: UIMessage, newPartsFrom: Int): UIMessage {
+        if (request.tools.isEmpty() || newPartsFrom >= generated.parts.size) return generated
+        val prefix = generated.parts.subList(0, newPartsFrom)
+        val newParts = generated.parts.subList(newPartsFrom, generated.parts.size)
+        val usedIds = prefix.filterIsInstance<UIMessagePart.Tool>()
+            .mapTo(mutableSetOf()) { it.toolCallId }
+
+        val hasStructuredTool = newParts.any { it is UIMessagePart.Tool }
+        val allowedNames = request.tools.mapTo(HashSet()) { it.name }
+        var changed = false
+        val rewritten = buildList {
+            for (part in newParts) {
+                when {
+                    part is UIMessagePart.Tool -> {
+                        val safeId = ToolCallNormalizer.normalizeToolCallId(
+                            rawId = part.toolCallId,
+                            usedIds = usedIds,
+                            prefix = "call",
+                            index = usedIds.size,
+                        )
+                        if (safeId != part.toolCallId) {
+                            changed = true
+                            add(part.copy(toolCallId = safeId))
+                        } else {
+                            add(part)
+                        }
+                    }
+
+                    !hasStructuredTool && part is UIMessagePart.Text -> {
+                        val extracted = ToolCallNormalizer.extractTextToolCalls(
+                            text = part.text,
+                            allowedToolNames = allowedNames,
+                            existingIds = usedIds,
+                            serializer = json,
+                        )
+                        if (extracted.calls.isNotEmpty()) {
+                            changed = true
+                            if (extracted.cleanedText.isNotEmpty()) {
+                                add(part.copy(text = extracted.cleanedText))
+                            }
+                            extracted.calls.forEach { call ->
+                                usedIds.add(call.id)
+                                add(
+                                    UIMessagePart.Tool(
+                                        toolCallId = call.id,
+                                        toolName = call.name,
+                                        input = call.argumentsJson,
+                                        output = emptyList(),
+                                    )
+                                )
+                            }
+                        } else {
+                            add(part)
+                        }
+                    }
+
+                    else -> add(part)
+                }
+            }
+        }
+        return if (changed) generated.copy(parts = prefix + rewritten) else generated
     }
 
     // 续写普通回复时最后一个 part 不是执行完的工具或通知，这时追加会把续写变成新的一轮
@@ -218,7 +288,34 @@ internal class AgentLoop(
         }
 
     private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
-        val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
+        hooks.skipAlreadyExecutedTool(tool)?.let { cachedOutput ->
+            consecutiveMalformedByTool.remove(tool.toolName)
+            return cachedOutput.ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+        }
+        val definition = findTool(tool.toolName)
+        if (definition == null) {
+            val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
+            consecutiveMalformedByTool[tool.toolName] = attempts
+            val available = request.tools.joinToString(", ") { it.name }.ifBlank { "(none)" }
+            val reason = "Tool ${tool.toolName} not found. Available tools: $available"
+            val payload = buildJsonObject {
+                put("error", reason)
+                put("retry_attempt", attempts)
+                put("retry_allowed", attempts <= MAX_TOOL_CORRECTION_RETRIES)
+                put(
+                    "instruction",
+                    if (attempts <= MAX_TOOL_CORRECTION_RETRIES) {
+                        "Use one of the exact available tool names (retry $attempts/$MAX_TOOL_CORRECTION_RETRIES)."
+                    } else {
+                        "Tool name was invalid $attempts times. Stopping so the user can retry or switch model."
+                    },
+                )
+            }.toString()
+            if (attempts > MAX_TOOL_CORRECTION_RETRIES) {
+                exhaustedToolFailure = AgentFinishReason.ToolCallFailed(tool.toolName, reason, attempts)
+            }
+            return listOf(UIMessagePart.Text(payload))
+        }
         val sanitized = ToolArgsSanitizer.sanitize(tool.input, definition.parameters(), json)
         val args = when (sanitized) {
             is ToolArgsSanitizer.Result.Ok -> {
@@ -231,13 +328,25 @@ internal class AgentLoop(
                 } else {
                     val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
                     consecutiveMalformedByTool[tool.toolName] = attempts
-                    val singleLineReason = sanitized.reason.replace('\n', ' ').trim()
-                    val message = if (attempts <= 2) {
-                        "Invalid tool arguments JSON for ${tool.toolName}: SCHEMA_ERROR $singleLineReason. Expected ${sanitized.expectedSchema}. Resend this one call."
-                    } else {
-                        "PAUSED: Invalid tool arguments JSON for ${tool.toolName}: SCHEMA_ERROR $singleLineReason (failed $attempts times). Explain the issue clearly to the user."
+                    val reason = "Invalid tool arguments JSON for ${tool.toolName}: ${sanitized.reason}"
+                    val payload = buildJsonObject {
+                        put("error", reason)
+                        put("expected_schema", sanitized.expectedSchema)
+                        put("retry_attempt", attempts)
+                        put("retry_allowed", attempts <= MAX_TOOL_CORRECTION_RETRIES)
+                        put(
+                            "instruction",
+                            if (attempts <= MAX_TOOL_CORRECTION_RETRIES) {
+                                "Fix the JSON arguments to match expected_schema and call ${tool.toolName} again (retry $attempts/$MAX_TOOL_CORRECTION_RETRIES)."
+                            } else {
+                                "Arguments were invalid $attempts times. Stopping so the user can retry or switch model."
+                            },
+                        )
+                    }.toString()
+                    if (attempts > MAX_TOOL_CORRECTION_RETRIES) {
+                        exhaustedToolFailure = AgentFinishReason.ToolCallFailed(tool.toolName, reason, attempts)
                     }
-                    return listOf(UIMessagePart.Text(message))
+                    return listOf(UIMessagePart.Text(payload))
                 }
             }
         }
@@ -247,6 +356,10 @@ internal class AgentLoop(
         throw e
     } catch (e: Throwable) {
         errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+    }
+
+    private companion object {
+        const val MAX_TOOL_CORRECTION_RETRIES = 2
     }
 
     private fun findTool(name: String) = request.tools.find { it.name == name }

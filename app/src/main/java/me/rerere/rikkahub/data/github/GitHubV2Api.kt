@@ -40,8 +40,6 @@ data class GitHubFileRangeResult(
 )
 
 data class GitHubTag(val name: String, val sha: String)
-data class GitHubRelease(val tagName: String, val name: String, val draft: Boolean, val prerelease: Boolean, val assets: List<String>, val htmlUrl: String)
-data class GitHubCommitSummary(val sha: String, val message: String, val author: String, val date: String)
 data class GitHubEdit(val oldText: String, val newText: String, val replaceAll: Boolean = false)
 data class GitHubBatchFile(
     val path: String,
@@ -214,55 +212,6 @@ suspend fun GitHubApiClient.createTag(
     }
     executePost(config, "$repoPath/git/refs", refPayload.toString())
     GitHubTag(cleanTag, refTargetSha)
-}
-
-suspend fun GitHubApiClient.listReleases(
-    config: GitHubConfig,
-    repo: GitHubRepoRef,
-    perPage: Int = 10,
-): List<GitHubRelease> = withContext(Dispatchers.IO) {
-    val body = executeGet(
-        config,
-        "/repos/${encSegV2(repo.owner)}/${encSegV2(repo.repo)}/releases?per_page=${perPage.coerceIn(1, 50)}",
-    )
-    json.parseToJsonElement(body).jsonArray.map { elem ->
-        val obj = elem.jsonObject
-        val assets = obj["assets"]?.jsonArray?.map { it.jsonObject.str("name") }.orEmpty()
-        GitHubRelease(
-            tagName = obj.str("tag_name"),
-            name = obj.str("name").ifBlank { obj.str("tag_name") },
-            draft = obj.bool("draft"),
-            prerelease = obj.bool("prerelease"),
-            assets = assets,
-            htmlUrl = obj.str("html_url"),
-        )
-    }
-}
-
-suspend fun GitHubApiClient.listCommits(
-    config: GitHubConfig,
-    repo: GitHubRepoRef,
-    ref: String? = null,
-    path: String? = null,
-    perPage: Int = 15,
-): List<GitHubCommitSummary> = withContext(Dispatchers.IO) {
-    val qs = buildList {
-        add("per_page=${perPage.coerceIn(1, 50)}")
-        if (!ref.isNullOrBlank()) add("sha=${encQueryV2(ref)}")
-        if (!path.isNullOrBlank()) add("path=${encQueryV2(path)}")
-    }.joinToString("&")
-    val body = executeGet(config, "/repos/${encSegV2(repo.owner)}/${encSegV2(repo.repo)}/commits?$qs")
-    json.parseToJsonElement(body).jsonArray.map { elem ->
-        val obj = elem.jsonObject
-        val c = obj["commit"]?.jsonObject
-        val author = c?.get("author")?.jsonObject
-        GitHubCommitSummary(
-            sha = obj.str("sha").take(7),
-            message = c?.str("message")?.lineSequence()?.firstOrNull().orEmpty(),
-            author = author?.str("name").orEmpty(),
-            date = author?.str("date").orEmpty(),
-        )
-    }
 }
 
 suspend fun GitHubApiClient.getCommitDiff(

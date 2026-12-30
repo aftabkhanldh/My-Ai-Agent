@@ -73,6 +73,7 @@ val appModule = module {
             appScope = get(),
             eventBus = get(),
             settingsStore = get(),
+            agentRunStore = get(),
         )
     }
 
@@ -93,6 +94,7 @@ val appModule = module {
             tracker = get(),
             phoneUseManager = get(),
             lazyChatService = lazy { get() },
+            agentRunStore = get(),
         )
     }
 
@@ -138,6 +140,7 @@ val appModule = module {
                     runtimeCoordinator = get(),
                 )
             },
+            agentRunStore = get(),
         )
     }
 
@@ -186,6 +189,8 @@ val appModule = module {
             backgroundShellManager = get(),
             draftStore = get(),
             runtimeCoordinator = get(),
+            agentRunStore = get(),
+            wipCheckpointer = get(),
         )
     }
 

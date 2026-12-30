@@ -28,7 +28,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
+import me.rerere.rikkahub.data.datastore.DEFAULT_ASSISTANT_ID
+import me.rerere.rikkahub.data.datastore.LEGACY_BLANK_ASSISTANT_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.dao.ConversationDAO
 import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
@@ -36,6 +39,7 @@ import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.RestoreFailedException
 import me.rerere.rikkahub.di.appModule
@@ -44,6 +48,9 @@ import me.rerere.rikkahub.di.repositoryModule
 import me.rerere.rikkahub.di.viewModelModule
 import me.rerere.rikkahub.service.MediaCreationService
 import me.rerere.rikkahub.service.WebServerService
+import me.rerere.rikkahub.startup.StartupCoordinator
+import me.rerere.rikkahub.startup.StartupProgressCalculator
+import me.rerere.rikkahub.startup.StartupStage
 import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.DatabaseUtil
 import me.rerere.rikkahub.utils.JsonInstant
@@ -66,17 +73,20 @@ const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
 class RikkaHubApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        // Restore files and settings before eager Koin singletons or workers can access them.
-        try {
-            val restored = runBlocking(Dispatchers.IO) {
-                BackupManager.applyPendingRestore(this@RikkaHubApp, JsonInstant)
+        StartupCoordinator.markAppCreateStart()
+        // Only block startup with runBlocking when a restore is actually staged; avoids thread hop on normal launches.
+        if (BackupManager.hasPendingRestore(this)) {
+            try {
+                val restored = runBlocking(Dispatchers.IO) {
+                    BackupManager.applyPendingRestore(this@RikkaHubApp, JsonInstant)
+                }
+                if (restored) {
+                    Toast.makeText(this, R.string.backup_page_restore_success, Toast.LENGTH_LONG).show()
+                }
+            } catch (e: RestoreFailedException) {
+                Log.e(TAG, "Backup restore rolled back", e)
+                Toast.makeText(this, "Backup restore failed; existing data was preserved. Please re-import the backup.", Toast.LENGTH_LONG).show()
             }
-            if (restored) {
-                Toast.makeText(this, R.string.backup_page_restore_success, Toast.LENGTH_LONG).show()
-            }
-        } catch (e: RestoreFailedException) {
-            Log.e(TAG, "Backup restore rolled back", e)
-            Toast.makeText(this, "Backup restore failed; existing data was preserved. Please re-import the backup.", Toast.LENGTH_LONG).show()
         }
         startKoin {
             androidLogger()
@@ -92,44 +102,97 @@ class RikkaHubApp : Application() {
         // install crash handler
         CrashHandler.install(this)
 
-        // delete temp files
-        deleteTempFiles()
+        // Register lightweight lifecycle observer immediately on main thread (no disk/network).
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) get<MemoryConsolidationScheduler>().onAppHidden()
+            }
+        )
 
-        // cleanup stale tool output files
-        cleanupToolOutputs()
-
-        // cleanup workspace temp dirs (proot + rootfs /tmp)
-        cleanupWorkspaceTempDirs()
-
-        // check workspace integrity (mark workspaces with missing files as broken after backup restore)
-        checkWorkspaceIntegrity()
-
-        // sync upload files to DB
-        syncManagedFiles()
-
-        // 清理回不去的新会话留下的输入草稿
-        pruneChatDrafts()
-
-        // Extract builtin skills from assets after install/update
-        extractBuiltinSkills()
-
-        // Load models.dev data for model capability matching, then refresh it in background
-        updateModelsDev()
-
-        // Start WebServer if enabled in settings
-        startWebServerIfEnabled()
-
-        // Resume media generations interrupted by the last process death
-        resumeMediaCreations()
-        resumeMemoryConsolidation()
-
-        // Increment launch count
-        incrementLaunchCount()
-
-        // Wire RUAK V2 overlay, accessibility blocklist, and live voice hooks to the single ChatService loop
+        // Wire RUAK V2 overlay, accessibility blocklist, and live voice hooks (no disk/network)
         initRuakV2Hooks()
 
-        // Composer.setDiagnosticStackTraceMode(ComposeStackTraceMode.Auto)
+        StartupCoordinator.completeStage(StartupStage.CORE_SERVICES)
+        StartupCoordinator.markAppCreateDone()
+
+        // Warm critical startup dependencies off the main thread so the splash reports real progress.
+        warmCriticalStateOnIo()
+
+        // Defer non-critical disk, DB cleanup, and network work until after the cold-start frame/splash settles.
+        scheduleDeferredStartupTasks()
+    }
+
+    private fun warmCriticalStateOnIo() {
+        val scope = get<AppScope>()
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                get<SettingsStore>().awaitLoaded()
+            }.onFailure {
+                Log.e(TAG, "Settings warmup failed", it)
+            }
+            StartupCoordinator.completeStage(StartupStage.SETTINGS)
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                // Triggers Room open / any pending migration immediately on IO while splash shows real status.
+                get<AppDatabase>().openHelper.readableDatabase
+            }.onFailure {
+                Log.e(TAG, "Database warmup failed", it)
+            }
+            StartupCoordinator.completeStage(StartupStage.DATABASE)
+        }
+    }
+
+    private fun scheduleDeferredStartupTasks() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            delay(StartupProgressCalculator.COLD_SPLASH_TARGET_MS + 200L)
+            cleanupStaleBackupDirs()
+            deleteTempFiles()
+            cleanupToolOutputs()
+            cleanupWorkspaceTempDirs()
+            checkWorkspaceIntegrity()
+            syncManagedFiles()
+            pruneChatDrafts()
+            migrateLegacyAssistantConversations()
+            extractBuiltinSkills()
+            updateModelsDev()
+            startWebServerIfEnabled()
+            resumeMediaCreations()
+            resumeMemoryConsolidation()
+            incrementLaunchCount()
+        }
+    }
+
+    private fun migrateLegacyAssistantConversations() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                val settings = get<SettingsStore>().awaitLoaded()
+                if (settings.assistants.none { it.id == LEGACY_BLANK_ASSISTANT_ID }) {
+                    val targetId = if (settings.assistants.any { it.id == DEFAULT_ASSISTANT_ID }) {
+                        DEFAULT_ASSISTANT_ID
+                    } else {
+                        settings.assistants.firstOrNull()?.id ?: DEFAULT_ASSISTANT_ID
+                    }
+                    get<ConversationDAO>().reassignAssistant(
+                        fromAssistantId = LEGACY_BLANK_ASSISTANT_ID.toString(),
+                        toAssistantId = targetId.toString(),
+                    )
+                }
+            }.onFailure {
+                Log.w(TAG, "migrateLegacyAssistantConversations failed", it)
+            }
+        }
+    }
+
+    private fun cleanupStaleBackupDirs() {
+        runCatching {
+            val root = File(noBackupFilesDir, "backup-restore")
+            root.listFiles()?.filter {
+                it.name.startsWith("completed-") || it.name.startsWith("preparing-")
+            }?.forEach { it.deleteRecursively() }
+        }.onFailure {
+            Log.w(TAG, "cleanupStaleBackupDirs failed", it)
+        }
     }
 
     private fun initRuakV2Hooks() {
@@ -251,12 +314,6 @@ class RikkaHubApp : Application() {
     }
 
     private fun resumeMemoryConsolidation() {
-        // 应用被切走后进程随时可能被冻结，等不到空闲计时结束，这时直接开始整理
-        ProcessLifecycleOwner.get().lifecycle.addObserver(
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP) get<MemoryConsolidationScheduler>().onAppHidden()
-            }
-        )
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 get<MemoryConsolidationScheduler>().resumePending()
@@ -267,7 +324,7 @@ class RikkaHubApp : Application() {
     }
 
     private fun incrementLaunchCount() {
-        get<AppScope>().launch {
+        get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 val count = get<SettingsStore>().incrementLaunchCount()
                 Log.i(TAG, "incrementLaunchCount: $count")
@@ -335,7 +392,7 @@ class RikkaHubApp : Application() {
     }
 
     private fun updateModelsDev() {
-        get<AppScope>().launch {
+        get<AppScope>().launch(Dispatchers.IO) {
             get<ModelsDevUpdater>().start()
         }
     }
@@ -351,7 +408,7 @@ class RikkaHubApp : Application() {
     }
 
     private fun startWebServerIfEnabled() {
-        get<AppScope>().launch {
+        get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 delay(500)
                 val settings = get<SettingsStore>().awaitLoaded()

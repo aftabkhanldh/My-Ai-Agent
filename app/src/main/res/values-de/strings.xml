@@ -40,7 +40,7 @@
   <string name="assistant_page_current_assistant">Aktueller Assistent</string>
   <string name="assistant_page_custom_bodies">Benutzerdefinierter Body</string>
   <string name="assistant_page_custom_headers">Benutzerdefinierte Header</string>
-  <string name="assistant_page_default_assistant">Standard-Assistent</string>
+  <string name="assistant_page_default_assistant">RUAK AGENT</string>
   <string name="assistant_page_delete">Löschen</string>
   <string name="assistant_page_delete_body">Body löschen</string>
   <string name="assistant_page_delete_dialog_text">Bist du sicher, dass du diesen Assistenten löschen möchtest? Diese Aktion kann nicht rückgängig gemacht werden.</string>
@@ -491,7 +491,7 @@
   <string name="safe_mode_copy">Kopieren</string>
   <string name="safe_mode_crash_report">Absturzbericht</string>
   <string name="safe_mode_current_assistant">Aktueller Assistent: %s</string>
-  <string name="safe_mode_default_assistant">Standard-Assistent</string>
+  <string name="safe_mode_default_assistant">RUAK AGENT</string>
   <string name="safe_mode_description">Die App ist beim letzten Start abgestürzt.</string>
   <string name="safe_mode_enter_app">App öffnen</string>
   <string name="safe_mode_switch_assistant">Assistent wechseln</string>

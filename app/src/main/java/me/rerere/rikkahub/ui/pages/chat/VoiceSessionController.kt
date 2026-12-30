@@ -56,6 +56,7 @@ class VoiceSessionController(
         speak: (suspend (String) -> Unit)?,
         stopSpeaking: () -> Unit,
         listenWhileReplying: Boolean = true,
+        onCommand: (suspend (String) -> String?)? = null,
     ) {
         if (job?.isCompleted == false) return
         mutableState.value = VoiceSessionState(VoicePhase.Connecting)
@@ -63,7 +64,7 @@ class VoiceSessionController(
             try {
                 stopSpeaking()
                 delay(200)
-                runSession(createAsr, speak, listenWhileReplying)
+                runSession(createAsr, speak, listenWhileReplying, onCommand)
             } catch (e: Exception) {
                 if (e is CancellationException && !currentCoroutineContext().isActive) throw e
                 mutableState.update {
@@ -86,6 +87,7 @@ class VoiceSessionController(
         createAsr: () -> ASRController,
         speak: (suspend (String) -> Unit)?,
         listenWhileReplying: Boolean,
+        onCommand: (suspend (String) -> String?)?,
     ) = coroutineScope {
         val events = Channel<Event>(Channel.UNLIMITED)
         val submitted = Channel<Deferred<String?>>(Channel.UNLIMITED)
@@ -137,12 +139,22 @@ class VoiceSessionController(
                         capture = null
                         asr = null
                         if (event.text.isNotBlank()) {
-                            val reply = enqueueMessage(event.text)
-                            mutableState.update {
-                                it.copy(transcript = event.text, pendingReplies =
-                                    it.pendingReplies + 1)
+                            val commandReply = onCommand?.invoke(event.text)
+                            if (commandReply != null) {
+                                mutableState.update { it.copy(transcript = event.text) }
+                                if (speak != null && commandReply.isNotBlank()) {
+                                    replies.addLast(commandReply)
+                                }
+                            } else {
+                                val reply = enqueueMessage(event.text)
+                                mutableState.update {
+                                    it.copy(
+                                        transcript = event.text,
+                                        pendingReplies = it.pendingReplies + 1,
+                                    )
+                                }
+                                submitted.send(reply)
                             }
-                            submitted.send(reply)
                         }
                     }
                     is Event.Reply -> {
@@ -168,7 +180,7 @@ class VoiceSessionController(
                     it.status != ASRStatus.Connecting
                 }.also {
                     check(
-                        it.status == ASRStatus.Listening || it.voiceTurn.isComplete
+                        it.status == ASRStatus.Listening || it.status == ASRStatus.Stopping || it.voiceTurn.isComplete
                     ) { "Unable to start speech recognition" }
                 }
             }
@@ -176,7 +188,7 @@ class VoiceSessionController(
                 asr.state.onEach {
                     check(it.errorMessage == null) { it.errorMessage.orEmpty() }
                     check(
-                        it.status == ASRStatus.Listening || it.voiceTurn.isComplete
+                        it.status == ASRStatus.Listening || it.status == ASRStatus.Stopping || it.voiceTurn.isComplete
                     ) { "Speech recognition disconnected" }
                     mutableState.update { current ->
                         current.copy(
@@ -191,7 +203,7 @@ class VoiceSessionController(
             return withTimeout(15_000) {
                 asr.state.first {
                     check(it.errorMessage == null) { it.errorMessage.orEmpty() }
-                    check(it.voiceTurn.isComplete || it.status == ASRStatus.Listening) {
+                    check(it.voiceTurn.isComplete || it.status == ASRStatus.Listening || it.status == ASRStatus.Stopping) {
                         "Speech recognition disconnected before the final transcript was received"
                     }
                     it.voiceTurn.isComplete

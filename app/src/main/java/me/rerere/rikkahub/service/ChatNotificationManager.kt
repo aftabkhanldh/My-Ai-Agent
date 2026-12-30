@@ -17,6 +17,8 @@ import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.conversationIntent
+import me.rerere.rikkahub.data.agent.AgentRunStore
+import me.rerere.rikkahub.data.agent.AgentStatusResponder
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -33,13 +35,14 @@ private const val LIVE_UPDATE_NOTIFICATION_THROTTLE_MS = 1000L
 
 /**
  * 订阅 [AppEventBus] 上的聊天生成事件，负责后台生成相关的系统通知
- * （Live Update 进度通知和生成完成通知）。
+ * （Live Update 进度通知和生成完成 / 失败 / 等待审批通知）。
  */
 class ChatNotificationManager(
     private val context: Application,
     appScope: AppScope,
     eventBus: AppEventBus,
     private val settingsStore: SettingsStore,
+    private val agentRunStore: AgentRunStore? = null,
 ) {
     private val isForeground = MutableStateFlow(false)
     private val liveUpdateLastSentAt = ConcurrentHashMap<Uuid, Long>()
@@ -88,23 +91,45 @@ class ChatNotificationManager(
         val contentPreview = event.contentPreview ?: return
         if (isForeground.value) return
         if (!settingsStore.settingsFlow.value.displaySetting.enableNotificationOnMessageGeneration) return
-        sendGenerationDoneNotification(event.conversationId, event.senderName, contentPreview)
+        sendOutcomeNotification(
+            conversationId = event.conversationId,
+            senderName = event.senderName,
+            contentPreview = contentPreview,
+            outcome = event.outcome,
+            detailTitle = event.detailTitle,
+        )
     }
 
-    private fun sendGenerationDoneNotification(
+    private fun sendOutcomeNotification(
         conversationId: Uuid,
         senderName: String,
-        contentPreview: String
+        contentPreview: String,
+        outcome: AppEvent.ChatGenerationEndOutcome,
+        detailTitle: String?,
     ) {
+        val baseTitle = when (outcome) {
+            AppEvent.ChatGenerationEndOutcome.COMPLETED -> detailTitle ?: senderName
+            AppEvent.ChatGenerationEndOutcome.FAILED -> detailTitle ?: "Agent run failed"
+            AppEvent.ChatGenerationEndOutcome.PAUSED -> detailTitle ?: "Agent run paused"
+            AppEvent.ChatGenerationEndOutcome.AWAITING_APPROVAL -> detailTitle ?: "Approval needed"
+        }
+        val categoryValue = when (outcome) {
+            AppEvent.ChatGenerationEndOutcome.FAILED -> NotificationCompat.CATEGORY_ERROR
+            AppEvent.ChatGenerationEndOutcome.AWAITING_APPROVAL -> NotificationCompat.CATEGORY_STATUS
+            AppEvent.ChatGenerationEndOutcome.PAUSED -> NotificationCompat.CATEGORY_STATUS
+            AppEvent.ChatGenerationEndOutcome.COMPLETED -> NotificationCompat.CATEGORY_MESSAGE
+        }
+        val notificationId = 2100 + (conversationId.hashCode() and 0x0FFF)
         context.sendNotification(
             channelId = CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID,
-            notificationId = 1
+            notificationId = notificationId,
         ) {
-            title = senderName
+            title = baseTitle
             content = contentPreview
             autoCancel = true
             useDefaults = true
-            category = NotificationCompat.CATEGORY_MESSAGE
+            useBigTextStyle = true
+            category = categoryValue
             contentIntent = getPendingIntent(context, conversationId)
         }
     }
@@ -116,14 +141,26 @@ class ChatNotificationManager(
     ) {
         // 确定当前状态
         val (chipText, statusText, contentText) = determineNotificationContent(lastMessage)
+        val run = agentRunStore?.get(conversationId.toString())
+        val (runTitle, runSummary) = AgentStatusResponder.formatNotificationSummary(
+            run = run,
+            fallbackTitle = senderName,
+            fallbackActivity = statusText,
+        )
+        val body = if (contentText.isNotBlank()) "$runSummary\n$contentText" else runSummary
+        val stopAction = NotificationCompat.Action.Builder(
+            0,
+            context.getString(R.string.stop),
+            ChatGenerationForegroundService.createStopPendingIntent(context, conversationId.toString()),
+        ).build()
 
         context.sendNotification(
             channelId = CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID,
             // 更新前台服务正在使用的同一条通知，避免重复显示生成进度。
             notificationId = ChatGenerationForegroundService.NOTIFICATION_ID
         ) {
-            title = senderName
-            content = contentText
+            title = runTitle
+            content = body
             subText = statusText
             ongoing = true
             onlyAlertOnce = true
@@ -132,6 +169,9 @@ class ChatNotificationManager(
             contentIntent = getPendingIntent(context, conversationId)
             requestPromotedOngoing = true
             shortCriticalText = chipText
+            whenEpochMs = run?.startedAtEpochMs?.takeIf { it > 0L }
+            usesChronometer = run?.startedAtEpochMs?.let { it > 0L } == true
+            actions.add(stopAction)
         }
     }
 

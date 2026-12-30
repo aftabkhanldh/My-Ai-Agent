@@ -40,7 +40,7 @@ class GitHubAgentToolsTest {
     @Test
     fun `commit pr and branch creation always require explicit user approval`() {
         val tools = createGitHubAgentTools(
-            gitHubConfig = connectedConfig,
+            gitHubConfig = connectedConfig.copy(approvalMode = GitHubConfig.APPROVAL_MODE_ASK),
             gitHubClient = GitHubApiClient(OkHttpClient()),
             stagingStore = GitHubStagingStore(),
             conversationId = Uuid.random(),
