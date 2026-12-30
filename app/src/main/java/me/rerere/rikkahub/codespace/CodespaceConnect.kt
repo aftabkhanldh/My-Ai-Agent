@@ -91,36 +91,63 @@ class CodespacesApi(
     private val pat: () -> String,
     private val apiBaseUrl: String = "https://api.github.com",
 ) {
-    private fun request(path: String) = Request.Builder()
-        .url(apiBaseUrl.trimEnd('/') + path)
-        .header("Authorization", "Bearer ${pat()}")
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val errorJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    internal fun encSeg(v: String): String = java.net.URLEncoder.encode(v.trim(), "UTF-8").replace("+", "%20")
+
+    internal fun request(path: String): Request.Builder {
+        val base = me.rerere.rikkahub.data.github.GitHubApiClient.normalizeApiBaseUrl(apiBaseUrl)
+        val token = me.rerere.rikkahub.data.github.GitHubApiClient.sanitizeToken(pat())
+        require(token.isNotEmpty()) { "Sign in to GitHub first in Settings → GitHub." }
+        return Request.Builder()
+            .url("$base$path")
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "RUAK-AGENT-Android")
+    }
+
+    internal fun buildPostRequest(path: String, jsonBody: String = "{}"): Request.Builder =
+        request(path).post(jsonBody.toRequestBody(jsonMediaType))
 
     private suspend fun call(builder: Request.Builder): JSONObject = withContext(Dispatchers.IO) {
-        http.newCall(builder.build()).execute().use { response ->
+        val req = builder.build()
+        http.newCall(req).execute().use { response ->
             val body = response.body.string()
-            if (!response.isSuccessful) throw BridgeException(response.code, hint(response.code, body))
+            if (!response.isSuccessful) {
+                throw BridgeException(response.code, hint(response.code, body, req.url.encodedPath))
+            }
             if (body.isBlank()) JSONObject() else JSONObject(body)
         }
     }
 
-    private fun hint(code: Int, body: String) = when (code) {
-        401 -> "GitHub token rejected."
-        402 -> "Codespaces billing/quota limit reached."
-        403 -> "Token lacks the 'codespace' scope (classic) or Codespaces permission (fine-grained)."
-        404 -> "Not found (or token cannot see it)."
-        else -> "GitHub $code: ${body.take(160)}"
+    internal fun hint(code: Int, body: String, path: String = ""): String {
+        val apiMsg = me.rerere.rikkahub.data.github.GitHubApiClient.extractGitHubErrorDetails(body, errorJson)
+        val guidance = when (code) {
+            400 -> "Bad request — check repo, branch, codespace name, or API URL."
+            401 -> "GitHub token rejected."
+            402 -> "Codespaces billing/quota limit reached."
+            403 -> "Token lacks the 'codespace' scope (classic) or 'Codespaces: Read & write' (fine-grained)."
+            404 -> "Not found (or token cannot see it)."
+            else -> ""
+        }
+        val combined = buildList {
+            if (!apiMsg.isNullOrBlank()) add(apiMsg)
+            if (guidance.isNotBlank()) add(guidance)
+            if (apiMsg.isNullOrBlank() && path.isNotBlank()) add("path=$path")
+        }.joinToString(" — ").ifBlank { "GitHub API request failed (HTTP $code)" }
+        val redacted = me.rerere.common.security.SensitiveDataRedactor.redactText(combined) ?: combined
+        return "HTTP $code: $redacted"
     }
 
     suspend fun list() = call(request("/user/codespaces?per_page=30")).getJSONArray("codespaces")
-    suspend fun get(name: String) = call(request("/user/codespaces/$name"))
-    suspend fun start(name: String) = call(request("/user/codespaces/$name/start").post("".toRequestBody()))
-    suspend fun stop(name: String) = call(request("/user/codespaces/$name/stop").post("".toRequestBody()))
+    suspend fun get(name: String) = call(request("/user/codespaces/${encSeg(name)}"))
+    suspend fun start(name: String) = call(buildPostRequest("/user/codespaces/${encSeg(name)}/start", "{}"))
+    suspend fun stop(name: String) = call(buildPostRequest("/user/codespaces/${encSeg(name)}/stop", "{}"))
     suspend fun create(owner: String, repo: String, branch: String) = call(
-        request("/repos/$owner/$repo/codespaces").post(
-            JSONObject().put("ref", branch).put("idle_timeout_minutes", 120).toString()
-                .toRequestBody("application/json".toMediaType())
+        buildPostRequest(
+            "/repos/${encSeg(owner)}/${encSeg(repo)}/codespaces",
+            JSONObject().put("ref", branch.trim()).put("idle_timeout_minutes", 120).toString(),
         )
     )
 
@@ -133,12 +160,12 @@ class CodespacesApi(
         urlOverride: String = "",
     ): BridgeEndpoint? {
         val ref = try {
-            call(request("/repos/$owner/$repo/git/ref/ruak/beacon/$codespace"))
+            call(request("/repos/${encSeg(owner)}/${encSeg(repo)}/git/ref/ruak/beacon/${encSeg(codespace)}"))
         } catch (e: BridgeException) {
             if (e.status == 404) return null else throw e
         }
         val sha = ref.getJSONObject("object").getString("sha")
-        val message = JSONObject(call(request("/repos/$owner/$repo/git/commits/$sha")).getString("message"))
+        val message = JSONObject(call(request("/repos/${encSeg(owner)}/${encSeg(repo)}/git/commits/${encSeg(sha)}")).getString("message"))
         if (message.getString("codespace") != codespace || message.getLong("ts") < notOlderThanEpochSec) return null
         val secret = JSONObject(String(PairingKeys.decrypt(message.getString("enc")), Charsets.UTF_8))
         val discoveredUrl = urlOverride.trim().ifBlank { secret.getString("u") }

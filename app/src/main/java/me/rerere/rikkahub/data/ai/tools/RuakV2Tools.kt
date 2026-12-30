@@ -318,12 +318,14 @@ fun createGitHubV2ExtraTools(
             parameters = {
                 repoParams {
                     put("per_page", buildJsonObject { put("type", "integer") })
+                    put("limit", buildJsonObject { put("type", "integer") })
                 }
             },
             needsApproval = { false },
             execute = { input ->
                 val obj = input.jsonObject
-                val releases = gitHubClient.listReleases(gitHubConfig, resolveRepo(obj), obj.v2Int("per_page") ?: 10)
+                val count = (obj.v2Int("per_page") ?: obj.v2Int("limit") ?: 10).coerceIn(1, 30)
+                val releases = gitHubClient.listReleases(gitHubConfig, resolveRepo(obj), count)
                 v2Text(
                     if (releases.isEmpty()) "No releases found."
                     else releases.joinToString("\n") {

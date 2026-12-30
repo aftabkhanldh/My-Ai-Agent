@@ -62,7 +62,7 @@ class CodespacesApiClient(
             val body = execute(
                 config = config,
                 method = "GET",
-                path = "/repos/$owner/$repo/codespaces/machines$query",
+                path = "/repos/${encodeSegment(owner)}/${encodeSegment(repo)}/codespaces/machines$query",
             )
             val root = json.parseToJsonElement(body).jsonObject
             val items = root["machines"]?.jsonArray ?: JsonArray(emptyList())
@@ -101,7 +101,7 @@ class CodespacesApiClient(
             val body = execute(
                 config = config,
                 method = "POST",
-                path = "/repos/$owner/$repo/codespaces",
+                path = "/repos/${encodeSegment(owner)}/${encodeSegment(repo)}/codespaces",
                 jsonBody = payload.toString(),
             )
             parseCodespace(json.parseToJsonElement(body).jsonObject)
@@ -169,9 +169,9 @@ class CodespacesApiClient(
         path: String,
         jsonBody: String? = null,
     ): String {
-        val token = config.accessToken.trim()
+        val token = GitHubApiClient.sanitizeToken(config.accessToken)
         require(token.isNotBlank()) { "Sign in to GitHub first in Settings → GitHub." }
-        val baseUrl = config.apiBaseUrl.trim().trimEnd('/').ifBlank { GitHubConfig.DEFAULT_GITHUB_API_BASE_URL }
+        val baseUrl = GitHubApiClient.normalizeApiBaseUrl(config.apiBaseUrl)
         val reqBuilder = Request.Builder()
             .url("$baseUrl$path")
             .addHeader("Accept", "application/vnd.github+json")
@@ -190,22 +190,24 @@ class CodespacesApiClient(
         response.use {
             val bodyStr = it.body.string()
             if (!it.isSuccessful) {
-                val msg = runCatching {
-                    json.parseToJsonElement(bodyStr).jsonObject["message"]?.jsonPrimitive?.contentOrNull
-                }.getOrNull()?.takeIf { m -> m.isNotBlank() } ?: bodyStr.take(200)
+                val msg = GitHubApiClient.extractGitHubErrorDetails(bodyStr, json)
+                    ?: "GitHub API request failed (HTTP ${it.code})"
                 val hint = when (it.code) {
+                    400 -> "Bad request — check repo, branch, codespace name, or API URL."
                     401 -> "Check that your GitHub sign-in is valid and not expired."
                     403 -> "Your GitHub sign-in needs the 'codespace' scope (OAuth/classic PAT) or 'Codespaces: Read & write' (fine-grained)."
                     404 -> "Codespace/repo not found or token lacks access."
                     else -> ""
                 }
                 val suffix = if (hint.isNotBlank()) " — $hint" else ""
-                error("GitHub HTTP ${it.code}: $msg$suffix")
+                val rawErr = "HTTP ${it.code}: $msg$suffix"
+                val redacted = me.rerere.common.security.SensitiveDataRedactor.redactText(rawErr) ?: rawErr
+                error(redacted)
             }
             return bodyStr
         }
     }
 
     private fun encodeSegment(value: String): String =
-        java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+        java.net.URLEncoder.encode(value.trim(), "UTF-8").replace("+", "%20")
 }

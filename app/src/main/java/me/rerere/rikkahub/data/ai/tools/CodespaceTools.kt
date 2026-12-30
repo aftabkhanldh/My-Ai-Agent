@@ -62,21 +62,23 @@ fun createCodespaceTools(
         ),
         Tool(
             name = "codespace_control",
-            description = "Start or stop a GitHub Codespace by name.",
+            description = "Start or stop a GitHub Codespace by name (defaults to paired codespace).",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
                         put("action", buildJsonObject { put("type", "string") })
                         put("name", buildJsonObject { put("type", "string") })
+                        put("branch", buildJsonObject { put("type", "string") })
                     },
-                    required = listOf("action", "name"),
+                    required = listOf("action"),
                 )
             },
             needsApproval = { true },
             execute = { input ->
                 val obj = input.jsonObject
                 val action = obj.csStr("action").orEmpty().lowercase()
-                val name = obj.csStr("name").orEmpty()
+                val name = obj.csStr("name")?.takeIf { it.isNotBlank() } ?: pairedCs
+                if (name.isBlank()) return@Tool csText("ERROR: 'name' is required (no paired Codespace configured).")
                 when (action) {
                     "start" -> {
                         bridgeManager.api().start(name)
@@ -100,6 +102,7 @@ fun createCodespaceTools(
                         put("cmd", buildJsonObject { put("type", "string") })
                         put("cwd", buildJsonObject { put("type", "string") })
                         put("timeout_s", buildJsonObject { put("type", "integer") })
+                        put("max_output_chars", buildJsonObject { put("type", "integer") })
                     },
                     required = listOf("cmd"),
                 )
@@ -111,13 +114,12 @@ fun createCodespaceTools(
             execute = { input ->
                 val obj = input.jsonObject
                 val client = requireClient()
-                val res = client.post(
-                    "/api/exec",
-                    JSONObject()
-                        .put("cmd", obj.csStr("cmd").orEmpty())
-                        .put("cwd", obj.csStr("cwd") ?: ".")
-                        .put("timeout_s", obj.csInt("timeout_s") ?: 120),
-                )
+                val body = JSONObject()
+                    .put("cmd", obj.csStr("cmd").orEmpty())
+                    .put("cwd", obj.csStr("cwd") ?: ".")
+                    .put("timeout_s", obj.csInt("timeout_s") ?: 120)
+                obj.csInt("max_output_chars")?.let { body.put("max_output_chars", it) }
+                val res = client.post("/api/exec", body)
                 val out = buildString {
                     appendLine("exit_code=${res.optInt("exit_code")}")
                     val stdout = res.optString("stdout")
@@ -193,6 +195,8 @@ fun createCodespaceTools(
                         put("path", buildJsonObject { put("type", "string") })
                         put("glob", buildJsonObject { put("type", "string") })
                         put("ignore_case", buildJsonObject { put("type", "boolean") })
+                        put("fixed_string", buildJsonObject { put("type", "boolean") })
+                        put("max_results", buildJsonObject { put("type", "integer") })
                     },
                     required = listOf("pattern"),
                 )
@@ -201,14 +205,14 @@ fun createCodespaceTools(
             execute = { input ->
                 val obj = input.jsonObject
                 val client = requireClient()
-                val res = client.post(
-                    "/api/fs/grep",
-                    JSONObject()
-                        .put("pattern", obj.csStr("pattern").orEmpty())
-                        .put("path", obj.csStr("path") ?: ".")
-                        .put("glob", obj.csStr("glob") ?: "")
-                        .put("ignore_case", obj.csBool("ignore_case") ?: false),
-                )
+                val body = JSONObject()
+                    .put("pattern", obj.csStr("pattern").orEmpty())
+                    .put("path", obj.csStr("path") ?: ".")
+                    .put("glob", obj.csStr("glob") ?: "")
+                    .put("ignore_case", obj.csBool("ignore_case") ?: false)
+                obj.csBool("fixed_string")?.let { body.put("fixed_string", it) }
+                obj.csInt("max_results")?.let { body.put("max_results", it) }
+                val res = client.post("/api/fs/grep", body)
                 csText(res.toString())
             },
         ),
@@ -221,6 +225,7 @@ fun createCodespaceTools(
                         put("path", buildJsonObject { put("type", "string") })
                         put("edits", buildJsonObject { put("type", "array") })
                         put("unified_diff", buildJsonObject { put("type", "string") })
+                        put("expected_sha256", buildJsonObject { put("type", "string") })
                     },
                 )
             },
@@ -231,6 +236,7 @@ fun createCodespaceTools(
                 val body = JSONObject()
                 obj.csStr("path")?.let { body.put("path", it) }
                 obj.csStr("unified_diff")?.let { body.put("unified_diff", it) }
+                obj.csStr("expected_sha256")?.let { body.put("expected_sha256", it) }
                 obj["edits"]?.let { editsEl ->
                     if (editsEl is JsonArray) {
                         val arr = JSONArray()
@@ -258,6 +264,7 @@ fun createCodespaceTools(
                     properties = buildJsonObject {
                         put("path", buildJsonObject { put("type", "string") })
                         put("content", buildJsonObject { put("type", "string") })
+                        put("create_only", buildJsonObject { put("type", "boolean") })
                     },
                     required = listOf("path", "content"),
                 )
@@ -266,38 +273,56 @@ fun createCodespaceTools(
             execute = { input ->
                 val obj = input.jsonObject
                 val client = requireClient()
-                val res = client.post(
-                    "/api/fs/write",
-                    JSONObject()
-                        .put("path", obj.csStr("path").orEmpty())
-                        .put("content", obj.csStr("content").orEmpty()),
-                )
+                val body = JSONObject()
+                    .put("path", obj.csStr("path").orEmpty())
+                    .put("content", obj.csStr("content").orEmpty())
+                obj.csBool("create_only")?.let { body.put("create_only", it) }
+                val res = client.post("/api/fs/write", body)
                 csText(res.toString())
             },
         ),
         Tool(
             name = "zip_inspect",
-            description = "List entries in a zip/tar.gz archive inside the Codespace.",
+            description = "List entries in a zip/tar.gz archive inside the Codespace or a local chat attachment.",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
                         put("path", buildJsonObject { put("type", "string") })
+                        put("attachment_id", buildJsonObject { put("type", "string") })
                         put("max_entries", buildJsonObject { put("type", "integer") })
                     },
-                    required = listOf("path"),
                 )
             },
             needsApproval = { false },
             execute = { input ->
                 val obj = input.jsonObject
-                val client = requireClient()
-                val res = client.post(
-                    "/api/fs/zip_inspect",
-                    JSONObject()
-                        .put("path", obj.csStr("path").orEmpty())
-                        .put("max_entries", obj.csInt("max_entries") ?: 200),
-                )
-                csText(res.toString())
+                val remotePath = obj.csStr("path")?.takeIf { it.isNotBlank() }
+                val attId = obj.csStr("attachment_id")?.takeIf { it.isNotBlank() }
+                val maxEntries = (obj.csInt("max_entries") ?: 200).coerceIn(1, 1000)
+                if (remotePath != null) {
+                    val client = requireClient()
+                    val res = client.post(
+                        "/api/fs/zip_inspect",
+                        JSONObject()
+                            .put("path", remotePath)
+                            .put("max_entries", maxEntries),
+                    )
+                    csText(res.toString())
+                } else if (attId != null) {
+                    val file = attachmentStore.findOrResolve(attId)
+                        ?: return@Tool csText("ERROR: Attachment '$attId' not found on device.")
+                    val summary = runCatching {
+                        java.util.zip.ZipFile(file).use { zf ->
+                            val names = zf.entries().asSequence().take(maxEntries).map {
+                                "${it.name} (${it.size}B)"
+                            }.toList()
+                            "Local zip '${file.name}' (${names.size} entries shown):\n" + names.joinToString("\n")
+                        }
+                    }.getOrElse { "ERROR inspecting local archive '${file.name}': ${it.message}" }
+                    csText(summary)
+                } else {
+                    csText("ERROR: Provide either 'path' (Codespace archive) or 'attachment_id' (local zip).")
+                }
             },
         ),
         Tool(
@@ -334,7 +359,9 @@ fun createCodespaceTools(
                 InputSchema.Obj(
                     properties = buildJsonObject {
                         put("attachment_id", buildJsonObject { put("type", "string") })
+                        put("path", buildJsonObject { put("type", "string") })
                         put("dest_name", buildJsonObject { put("type", "string") })
+                        put("overwrite", buildJsonObject { put("type", "boolean") })
                     },
                     required = listOf("attachment_id"),
                 )
@@ -345,7 +372,11 @@ fun createCodespaceTools(
                 val id = obj.csStr("attachment_id").orEmpty()
                 val file = attachmentStore.findOrResolve(id)
                     ?: return@Tool csText("ERROR: Attachment '$id' not found.")
-                val res = bridgeManager.uploadLocalFile(file, obj.csStr("dest_name") ?: file.name)
+                val targetName = obj.csStr("path")?.takeIf { it.isNotBlank() }
+                    ?: obj.csStr("dest_name")?.takeIf { it.isNotBlank() }
+                    ?: file.name
+                val overwrite = obj.csBool("overwrite") ?: true
+                val res = bridgeManager.uploadLocalFile(file, targetName, overwrite = overwrite)
                 csText(res.fold({ it.summary }, { "ERROR: ${it.message}" }))
             },
         ),

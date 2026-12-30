@@ -243,6 +243,13 @@ fun ImportExportTab(
                     BackupActionIcon(HugeIcons.FileImport, loading = isRestoring && importType == "local")
                 },
             )
+            formItem {
+                Text(
+                    "Note: Chats, assistants, providers, and V2 settings are exported and restored. API keys & GitHub tokens are stripped from backup ZIPs for security — re-enter them after switching Debug → Release.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         CardGroup(

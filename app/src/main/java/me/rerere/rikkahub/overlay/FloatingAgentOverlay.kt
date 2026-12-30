@@ -13,6 +13,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -57,21 +60,115 @@ object OverlayHostProvider {
 private class OrbView(context: Context) : View(context) {
     var active = false
         set(value) {
+            if (field == value) return
             field = value
+            rebuildShaders(width, height)
             invalidate()
         }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ringRect = RectF()
+    private var auraShader: RadialGradient? = null
+    private var sphereShader: RadialGradient? = null
+    private var coreShader: RadialGradient? = null
+    private var glintShader: RadialGradient? = null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        rebuildShaders(w, h)
+    }
+
+    private fun rebuildShaders(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val cx = w / 2f
+        val cy = h / 2f
+        val bodyR = minOf(w, h) * 0.38f
+        auraShader = RadialGradient(
+            cx,
+            cy,
+            minOf(w, h) * 0.50f,
+            intArrayOf(
+                if (active) 0x99F5BA3D.toInt() else 0x59E0A526,
+                0x22E0A526,
+                0x00000000,
+            ),
+            floatArrayOf(0.35f, 0.72f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        sphereShader = RadialGradient(
+            cx - bodyR * 0.32f,
+            cy - bodyR * 0.34f,
+            bodyR * 1.45f,
+            intArrayOf(
+                if (active) 0xFFFFE59A.toInt() else 0xFF4A3D22.toInt(),
+                if (active) 0xFFC78A1C.toInt() else 0xFF1A1B24.toInt(),
+                0xFF0A0C12.toInt(),
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        coreShader = RadialGradient(
+            cx,
+            cy,
+            bodyR * 0.62f,
+            intArrayOf(
+                if (active) 0xFFFFFFFF.toInt() else 0xCCFFD978.toInt(),
+                if (active) 0xB3F5BA3D.toInt() else 0x55E0A526,
+                0x00000000,
+            ),
+            floatArrayOf(0f, 0.42f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        glintShader = RadialGradient(
+            cx - bodyR * 0.34f,
+            cy - bodyR * 0.36f,
+            bodyR * 0.40f,
+            intArrayOf(0xAAFFFFFF.toInt(), 0x00FFFFFF),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val c = width / 2f
+        val cx = width / 2f
+        val cy = height / 2f
+        val bodyR = minOf(width, height) * 0.38f
+
+        // Outer soft gold ambient glow
         paint.style = Paint.Style.FILL
-        paint.color = OBSIDIAN
-        canvas.drawCircle(c, c, c - 2, paint)
+        paint.shader = auraShader
+        canvas.drawCircle(cx, cy, minOf(width, height) * 0.50f, paint)
+
+        // Deep 3D-shaded obsidian-gold sphere
+        paint.shader = sphereShader
+        canvas.drawCircle(cx, cy, bodyR, paint)
+
+        // Inner luminous gold core
+        paint.shader = coreShader
+        canvas.drawCircle(cx, cy, bodyR * 0.62f, paint)
+
+        // Thin tilted orbital arc
+        paint.shader = null
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = width * 0.06f
-        paint.color = GOLD
-        canvas.drawCircle(c, c, c - width * 0.08f, paint)
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeWidth = bodyR * 0.085f
+        paint.color = if (active) 0xE6FFE08A.toInt() else 0xB3E0A526.toInt()
+        canvas.save()
+        canvas.rotate(-22f, cx, cy)
+        ringRect.set(cx - bodyR * 1.18f, cy - bodyR * 0.38f, cx + bodyR * 1.18f, cy + bodyR * 0.38f)
+        canvas.drawArc(ringRect, 15f, 150f, false, paint)
+        canvas.restore()
+
+        // Crisp rim highlight
+        paint.strokeWidth = bodyR * 0.065f
+        paint.color = if (active) 0xFFFFE59A.toInt() else 0xB3E0A526.toInt()
+        canvas.drawCircle(cx, cy, bodyR - paint.strokeWidth * 0.5f, paint)
+
+        // Upper-left specular glass glint
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(c, c, if (active) c * 0.34f else c * 0.2f, paint)
+        paint.shader = glintShader
+        canvas.drawCircle(cx - bodyR * 0.34f, cy - bodyR * 0.36f, bodyR * 0.40f, paint)
+        paint.shader = null
     }
 }
 

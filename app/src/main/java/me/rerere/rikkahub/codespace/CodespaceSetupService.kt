@@ -79,90 +79,97 @@ class CodespaceSetupService(
         return "Committed ${res.fileCount} bridge files to ${res.branch} (${res.commitSha.take(7)})."
     }
 
-    internal fun mergeDevcontainerJson(existing: String?): String {
-        val startCmd = "bash .ruak/bridge/setup_ruak_bridge.sh start"
-        if (existing.isNullOrBlank()) {
-            return buildJsonObject {
-                put("image", "mcr.microsoft.com/devcontainers/universal:2")
-                put("forwardPorts", buildJsonArray { add(JsonPrimitive(8787)) })
-                put("portsAttributes", buildJsonObject {
-                    put("8787", buildJsonObject {
-                        put("label", "RUAK Bridge")
-                        put("onAutoForward", "silent")
+    internal fun mergeDevcontainerJson(existing: String?): String =
+        Companion.mergeDevcontainerJson(existing)
+
+    companion object {
+        private val prettyJson = Json { prettyPrint = true; ignoreUnknownKeys = true }
+
+        internal fun mergeDevcontainerJson(existing: String?): String {
+            val startCmd = "bash .ruak/bridge/setup_ruak_bridge.sh start"
+            if (existing.isNullOrBlank()) {
+                return buildJsonObject {
+                    put("image", "mcr.microsoft.com/devcontainers/universal:2")
+                    put("forwardPorts", buildJsonArray { add(JsonPrimitive(8787)) })
+                    put("portsAttributes", buildJsonObject {
+                        put("8787", buildJsonObject {
+                            put("label", "RUAK Bridge")
+                            put("onAutoForward", "silent")
+                        })
                     })
-                })
-                put("postStartCommand", startCmd)
-            }.let { json.encodeToString(JsonObject.serializer(), it) }
-        }
-        val stripped = stripJsoncCommentsAndTrailingCommas(existing)
-        val root = runCatching { json.parseToJsonElement(stripped).jsonObject }.getOrNull()
-            ?: return existing + "\n// Note: Could not auto-merge JSONC; add: \"postStartCommand\": \"$startCmd\"\n"
-        val mutable = root.toMutableMap()
-        val ports = (mutable["forwardPorts"] as? JsonArray)?.toMutableList() ?: mutableListOf()
-        if (ports.none { (it as? JsonPrimitive)?.content == "8787" }) {
-            ports.add(JsonPrimitive(8787))
-        }
-        mutable["forwardPorts"] = JsonArray(ports)
-
-        val portAttrs = ((mutable["portsAttributes"] as? JsonObject)?.toMutableMap() ?: mutableMapOf())
-        if (!portAttrs.containsKey("8787")) {
-            portAttrs["8787"] = buildJsonObject {
-                put("label", "RUAK Bridge")
-                put("onAutoForward", "silent")
+                    put("postStartCommand", startCmd)
+                }.let { prettyJson.encodeToString(JsonObject.serializer(), it) }
             }
-        }
-        mutable["portsAttributes"] = JsonObject(portAttrs)
+            val stripped = stripJsoncCommentsAndTrailingCommas(existing)
+            val root = runCatching { prettyJson.parseToJsonElement(stripped).jsonObject }.getOrNull()
+                ?: return existing + "\n// Note: Could not auto-merge JSONC; add: \"postStartCommand\": \"$startCmd\"\n"
+            val mutable = root.toMutableMap()
+            val ports = (mutable["forwardPorts"] as? JsonArray)?.toMutableList() ?: mutableListOf()
+            if (ports.none { (it as? JsonPrimitive)?.content == "8787" }) {
+                ports.add(JsonPrimitive(8787))
+            }
+            mutable["forwardPorts"] = JsonArray(ports)
 
-        val existingCmd = mutable["postStartCommand"]
-        when (existingCmd) {
-            null -> mutable["postStartCommand"] = JsonPrimitive(startCmd)
-            is JsonPrimitive -> {
-                if (!existingCmd.content.contains("setup_ruak_bridge.sh")) {
-                    mutable["postStartCommand"] = JsonPrimitive("${existingCmd.content} && $startCmd")
+            val portAttrs = ((mutable["portsAttributes"] as? JsonObject)?.toMutableMap() ?: mutableMapOf())
+            if (!portAttrs.containsKey("8787")) {
+                portAttrs["8787"] = buildJsonObject {
+                    put("label", "RUAK Bridge")
+                    put("onAutoForward", "silent")
                 }
             }
-            is JsonObject -> {
-                val map = existingCmd.toMutableMap()
-                if (!map.containsKey("ruak-bridge")) {
-                    map["ruak-bridge"] = JsonPrimitive(startCmd)
-                }
-                mutable["postStartCommand"] = JsonObject(map)
-            }
-            else -> mutable["postStartCommand"] = JsonPrimitive(startCmd)
-        }
-        return json.encodeToString(JsonObject.serializer(), JsonObject(mutable))
-    }
+            mutable["portsAttributes"] = JsonObject(portAttrs)
 
-    /** Strips // line comments, block comments, and trailing commas outside string literals. */
-    private fun stripJsoncCommentsAndTrailingCommas(raw: String): String {
-        val sb = StringBuilder(raw.length)
-        var i = 0
-        var inStr = false
-        var escape = false
-        while (i < raw.length) {
-            val c = raw[i]
-            if (inStr) {
-                sb.append(c)
-                if (escape) escape = false
-                else if (c == '\\') escape = true
-                else if (c == '"') inStr = false
-                i++
-            } else {
-                when {
-                    c == '"' -> { inStr = true; sb.append(c); i++ }
-                    c == '/' && i + 1 < raw.length && raw[i + 1] == '/' -> {
-                        i += 2
-                        while (i < raw.length && raw[i] != '\n') i++
+            val existingCmd = mutable["postStartCommand"]
+            when (existingCmd) {
+                null -> mutable["postStartCommand"] = JsonPrimitive(startCmd)
+                is JsonPrimitive -> {
+                    if (!existingCmd.content.contains("setup_ruak_bridge.sh")) {
+                        mutable["postStartCommand"] = JsonPrimitive("${existingCmd.content} && $startCmd")
                     }
-                    c == '/' && i + 1 < raw.length && raw[i + 1] == '*' -> {
-                        i += 2
-                        while (i + 1 < raw.length && !(raw[i] == '*' && raw[i + 1] == '/')) i++
-                        i += 2
+                }
+                is JsonObject -> {
+                    val map = existingCmd.toMutableMap()
+                    if (!map.containsKey("ruak-bridge")) {
+                        map["ruak-bridge"] = JsonPrimitive(startCmd)
                     }
-                    else -> { sb.append(c); i++ }
+                    mutable["postStartCommand"] = JsonObject(map)
+                }
+                else -> mutable["postStartCommand"] = JsonPrimitive(startCmd)
+            }
+            return prettyJson.encodeToString(JsonObject.serializer(), JsonObject(mutable))
+        }
+
+        /** Strips // line comments, block comments, and trailing commas outside string literals. */
+        private fun stripJsoncCommentsAndTrailingCommas(raw: String): String {
+            val sb = StringBuilder(raw.length)
+            var i = 0
+            var inStr = false
+            var escape = false
+            while (i < raw.length) {
+                val c = raw[i]
+                if (inStr) {
+                    sb.append(c)
+                    if (escape) escape = false
+                    else if (c == '\\') escape = true
+                    else if (c == '"') inStr = false
+                    i++
+                } else {
+                    when {
+                        c == '"' -> { inStr = true; sb.append(c); i++ }
+                        c == '/' && i + 1 < raw.length && raw[i + 1] == '/' -> {
+                            i += 2
+                            while (i < raw.length && raw[i] != '\n') i++
+                        }
+                        c == '/' && i + 1 < raw.length && raw[i + 1] == '*' -> {
+                            i += 2
+                            while (i + 1 < raw.length && !(raw[i] == '*' && raw[i + 1] == '/')) i++
+                            i += 2
+                        }
+                        else -> { sb.append(c); i++ }
+                    }
                 }
             }
+            return sb.toString().replace(Regex(",\\s*([}\\]])"), "$1")
         }
-        return sb.toString().replace(Regex(",\\s*([}\\]])"), "$1")
     }
 }

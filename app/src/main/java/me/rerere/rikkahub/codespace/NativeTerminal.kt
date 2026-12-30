@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -253,6 +254,8 @@ fun NativeTerminalPage(
                         Icon(HugeIcons.ArrowLeft01, contentDescription = "Back")
                     }
                 },
+                modifier = Modifier.statusBarsPadding(),
+                windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
                 colors = if (liveGlass) androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.8f),

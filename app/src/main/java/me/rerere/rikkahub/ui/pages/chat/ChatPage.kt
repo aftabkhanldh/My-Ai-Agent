@@ -581,7 +581,10 @@ private fun ChatPageContent(
                     if (activeLive != null && !hideLiveHud) {
                         androidx.compose.ui.window.Dialog(
                             onDismissRequest = { hideLiveHud = true },
-                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                            properties = androidx.compose.ui.window.DialogProperties(
+                                usePlatformDefaultWidth = false,
+                                decorFitsSystemWindows = false,
+                            ),
                         ) {
                             me.rerere.rikkahub.voice.LiveHud(
                                 engine = activeLive,

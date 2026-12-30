@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -277,6 +278,8 @@ fun CodespacePanelPage() {
                 title = { Text("Codespace Native Panel") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
+                modifier = Modifier.statusBarsPadding(),
+                windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
                 colors = if (liveGlass) TopAppBarDefaults.topAppBarColors(
                     containerColor = androidx.compose.ui.graphics.Color.Transparent,
                     scrolledContainerColor = me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.75f),
@@ -293,7 +296,27 @@ fun CodespacePanelPage() {
         ) {
             errorMsg?.let { err ->
                 item("err") {
-                    Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.material3.Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            androidx.compose.foundation.text.selection.SelectionContainer(
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(err, style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { errorMsg = null }) {
+                                Text("Dismiss")
+                            }
+                        }
+                    }
                 }
             }
 

@@ -96,10 +96,17 @@ class LiveVoiceEngine(
     private var generation = 0
     private var silentRounds = 0
     private var bargeMonitor: BargeInMonitor? = null
+    @Volatile
+    private var ignoreFocusLossUntilMs = 0L
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            main.post { if (_ui.value.state != LiveState.OFF) pause("Paused for another audio app.") }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (shouldPauseForAudioFocusChange(change, now, ignoreFocusLossUntilMs, _ui.value.state)) {
+            main.post {
+                if (_ui.value.state != LiveState.OFF && _ui.value.state != LiveState.PAUSED) {
+                    pause("Paused for another audio app.")
+                }
+            }
         }
     }
 
@@ -107,21 +114,31 @@ class LiveVoiceEngine(
         _ui.value = _ui.value.block()
     }
 
+    private fun extendSelfAudioGrace(durationMs: Long = SELF_AUDIO_FOCUS_GRACE_MS) {
+        ignoreFocusLossUntilMs = maxOf(
+            ignoreFocusLossUntilMs,
+            android.os.SystemClock.elapsedRealtime() + durationMs,
+        )
+    }
+
     private fun requestAudioFocus() {
+        extendSelfAudioGrace()
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attrs)
-            .setOnAudioFocusChangeListener(focusListener)
+            .setWillPauseWhenDucked(false)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener(focusListener, main)
             .build()
         focusRequest = req
-        audioManager.requestAudioFocus(req)
+        runCatching { audioManager.requestAudioFocus(req) }
     }
 
     private fun abandonAudioFocus() {
-        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        focusRequest?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
         focusRequest = null
     }
 
@@ -133,17 +150,19 @@ class LiveVoiceEngine(
         }
         requestAudioFocus()
         tts = TextToSpeech(context.applicationContext) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) {
-                tts?.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                tts?.setOnUtteranceProgressListener(progress)
-            } else {
-                set { copy(error = "Text-to-speech unavailable; replies are shown as text.") }
+            main.post {
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    tts?.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    tts?.setOnUtteranceProgressListener(progress)
+                } else {
+                    set { copy(error = "Text-to-speech unavailable; replies are shown as text.") }
+                }
             }
         }
         listen()
@@ -152,10 +171,12 @@ class LiveVoiceEngine(
     private fun listen() {
         stopBargeMonitor()
         if (_ui.value.muted) {
-            set { copy(state = LiveState.PAUSED) }
+            set { copy(state = LiveState.PAUSED, level = 0f) }
             return
         }
-        set { copy(state = LiveState.LISTENING, partial = "", error = null) }
+        // SpeechRecognizer acquires its own transient audio focus when starting the mic.
+        extendSelfAudioGrace()
+        set { copy(state = LiveState.LISTENING, partial = "", level = 0f, error = null) }
         val engine = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
             it.setRecognitionListener(listener)
             recognizer = it
@@ -170,11 +191,11 @@ class LiveVoiceEngine(
     }
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onReadyForSpeech(params: Bundle?) { extendSelfAudioGrace(800L) }
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) { set { copy(level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)) } }
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() { set { copy(level = 0f) } }
         override fun onEvent(eventType: Int, params: Bundle?) {}
         override fun onPartialResults(partial: Bundle?) {
             partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { set { copy(partial = it) } }
@@ -214,7 +235,7 @@ class LiveVoiceEngine(
         val myGeneration = ++generation
         streamDone = false
         chunker.reset()
-        set { copy(state = LiveState.THINKING, partial = text) }
+        set { copy(state = LiveState.THINKING, partial = text, level = 0f, error = null) }
         turnJob = scope.launch {
             var lastStatus: String? = null
             try {
@@ -230,9 +251,18 @@ class LiveVoiceEngine(
                         is VoiceAgentEvent.ToolFinished -> SpokenStatus.finished(event.name, event.ok)?.let(::speak)
                         VoiceAgentEvent.NeedsConfirmation ->
                             speak("Action ke liye screen par approve button dabao. Voice se approve nahi hota.")
-                        is VoiceAgentEvent.Failed -> speak("Problem aa gaya. Details screen par hain.")
+                        is VoiceAgentEvent.Failed -> {
+                            set { copy(error = event.message) }
+                            speak("Problem aa gaya. Details screen par hain.")
+                        }
                         VoiceAgentEvent.Done -> {}
                     }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (myGeneration == generation) {
+                    set { copy(error = e.message ?: "Live voice error.") }
                 }
             } finally {
                 if (myGeneration == generation) {
@@ -250,16 +280,19 @@ class LiveVoiceEngine(
         val devanagari = sentence.any { it in '\u0900'..'\u097F' }
         val locale = if (devanagari) Locale.forLanguageTag("hi-IN") else Locale.forLanguageTag("en-IN")
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
-        queued++
-        engine.speak(sentence, TextToSpeech.QUEUE_ADD, null, "g$generation-${utteranceSeq++}")
-        if (_ui.value.state != LiveState.SPEAKING) {
-            set { copy(state = LiveState.SPEAKING) }
-            if (voiceBargeIn && !_ui.value.muted) startBargeMonitor()
+        extendSelfAudioGrace()
+        val enqueueStatus = engine.speak(sentence, TextToSpeech.QUEUE_ADD, null, "g$generation-${utteranceSeq++}")
+        if (enqueueStatus == TextToSpeech.SUCCESS) {
+            queued++
+            if (_ui.value.state != LiveState.SPEAKING) {
+                set { copy(state = LiveState.SPEAKING, level = 0f) }
+                if (voiceBargeIn && !_ui.value.muted) startBargeMonitor()
+            }
         }
     }
 
     private val progress = object : UtteranceProgressListener() {
-        override fun onStart(utteranceId: String?) {}
+        override fun onStart(utteranceId: String?) { extendSelfAudioGrace(800L) }
         override fun onDone(utteranceId: String?) = finished(utteranceId)
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) = finished(utteranceId)
@@ -274,13 +307,15 @@ class LiveVoiceEngine(
 
     private fun finishIfSilent() {
         if (queued > 0 || _ui.value.state == LiveState.OFF || _ui.value.state == LiveState.PAUSED) return
-        if (streamDone) listen() else set { copy(state = LiveState.THINKING) }
+        if (streamDone) listen() else set { copy(state = LiveState.THINKING, level = 0f) }
     }
 
     fun interrupt() {
         if (_ui.value.state == LiveState.OFF) return
         cancelTurn()
         silentRounds = 0
+        requestAudioFocus()
+        set { copy(error = null) }
         listen()
     }
 
@@ -298,7 +333,7 @@ class LiveVoiceEngine(
 
     fun pause(reason: String? = null) {
         cancelTurn()
-        set { copy(state = LiveState.PAUSED, error = reason) }
+        set { copy(state = LiveState.PAUSED, level = 0f, error = reason) }
     }
 
     fun toggleMute() {
@@ -308,10 +343,32 @@ class LiveVoiceEngine(
             stopBargeMonitor()
             if (_ui.value.state == LiveState.LISTENING) {
                 recognizer?.cancel()
-                set { copy(state = LiveState.PAUSED) }
+                set { copy(state = LiveState.PAUSED, level = 0f) }
             }
         } else if (_ui.value.state == LiveState.PAUSED) {
+            requestAudioFocus()
+            silentRounds = 0
             listen()
+        }
+    }
+
+    companion object {
+        internal const val SELF_AUDIO_FOCUS_GRACE_MS = 1800L
+
+        /**
+         * Only genuine permanent audio focus loss outside our own SpeechRecognizer/TTS startup
+         * grace window pauses Live Mode. Transient/duck focus changes (including Android's own
+         * SpeechRecognizer and TTS focus requests) must NOT self-pause the session.
+         */
+        internal fun shouldPauseForAudioFocusChange(
+            change: Int,
+            nowElapsedMs: Long,
+            ignoreFocusLossUntilMs: Long,
+            currentState: LiveState,
+        ): Boolean {
+            if (currentState == LiveState.OFF || currentState == LiveState.PAUSED) return false
+            if (change != AudioManager.AUDIOFOCUS_LOSS) return false
+            return nowElapsedMs >= ignoreFocusLossUntilMs
         }
     }
 

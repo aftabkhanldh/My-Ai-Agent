@@ -73,6 +73,9 @@ jobs:
           chmod +x gradlew
           ./gradlew test --continue --stacktrace
 
+      - name: Run Android Lint (githubDebug)
+        run: ./gradlew :app:lintGithubDebug --stacktrace
+
       - name: Prepare optional fixed signing key for stable debug updates
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

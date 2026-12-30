@@ -188,7 +188,7 @@ fun SettingGitHubPage() {
                             val user = runCatching {
                                 gitHubClient.verifyToken(poll.accessToken, cleanBase)
                             }.getOrElse { err ->
-                                oauthError = err.message ?: "Signed in, but failed to load profile."
+                                oauthError = formatGitHubAuthError(err)
                                 oauthStatusText = null
                                 oauthBusy = false
                                 deviceCodeState = null
@@ -615,7 +615,9 @@ fun SettingGitHubPage() {
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Icon(HugeIcons.Alert01, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Text(err, style = MaterialTheme.typography.bodySmall)
+                                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                                Text(err, style = MaterialTheme.typography.bodySmall)
+                                            }
                                         }
                                     }
                                 }
@@ -625,9 +627,13 @@ fun SettingGitHubPage() {
                                 ) {
                                     Button(
                                         onClick = {
-                                            val cleanToken = tokenInput.trim()
-                                            val cleanBase = apiBaseUrlInput.trim()
-                                                .ifEmpty { GitHubConfig.DEFAULT_GITHUB_API_BASE_URL }
+                                            val cleanToken = GitHubApiClient.sanitizeToken(tokenInput)
+                                            val cleanBase = runCatching {
+                                                GitHubApiClient.normalizeApiBaseUrl(apiBaseUrlInput)
+                                            }.getOrElse { err ->
+                                                patErrorMessage = formatGitHubAuthError(err)
+                                                return@Button
+                                            }
                                             if (cleanToken.isEmpty()) {
                                                 patErrorMessage = "Please enter a GitHub Personal Access Token."
                                                 return@Button
@@ -653,7 +659,7 @@ fun SettingGitHubPage() {
                                                     }
                                                     toaster.show("Connected as @${user.login}", type = ToastType.Success)
                                                 }.onFailure { err ->
-                                                    patErrorMessage = err.message ?: "Verification failed"
+                                                    patErrorMessage = formatGitHubAuthError(err)
                                                     toaster.show("GitHub verification failed", type = ToastType.Error)
                                                 }
                                                 verifying = false
@@ -724,4 +730,15 @@ fun SettingGitHubPage() {
             }
         }
     }
+}
+
+private fun formatGitHubAuthError(err: Throwable): String {
+    val raw = when (err) {
+        is me.rerere.rikkahub.data.github.GitHubApiException -> err.message ?: "HTTP ${err.statusCode}"
+        else -> {
+            val detail = err.message?.takeIf { it.isNotBlank() } ?: "Unknown error"
+            "${err::class.java.simpleName}: $detail"
+        }
+    }
+    return me.rerere.common.security.SensitiveDataRedactor.redactText(raw) ?: raw
 }

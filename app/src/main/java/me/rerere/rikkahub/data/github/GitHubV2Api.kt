@@ -289,7 +289,7 @@ suspend fun GitHubApiClient.mergeBranch(
             }
             204 -> GitHubMergeBranchResult(204, false, "Nothing to merge: '$base' already contains '$head'.")
             409 -> GitHubMergeBranchResult(409, false, "ERROR: Merge conflict merging '$head' into '$base'. Resolve manually; never force-merged.")
-            else -> throw parseApiError(resp.code, body)
+            else -> throw parseApiError(resp.code, body, resp, "/repos/${repo.owner}/${repo.repo}/merges")
         }
     }
 }
@@ -338,7 +338,7 @@ suspend fun GitHubApiClient.patchFile(
             if (it.code == 409 && attempt == 1) {
                 // Refetch once on stale sha conflict.
             } else {
-                throw parseApiError(it.code, body)
+                throw parseApiError(it.code, body, it, "/repos/${repo.owner}/${repo.repo}/contents/$cleanPath")
             }
         }
     }
@@ -439,7 +439,7 @@ suspend fun GitHubApiClient.batchCommit(
             if (resp.code == 422 && attempt == 1) {
                 // Non-fast-forward: rebuild ONCE on fresh head.
             } else {
-                throw parseApiError(resp.code, body)
+                throw parseApiError(resp.code, body, resp, "$repoPath/git/refs/heads/$branch")
             }
         }
     }

@@ -40,14 +40,19 @@ private val GITHUB_WRITE_TOOLS = setOf(
     "github_create_pr",
     "github_merge_pr",
     "github_patch_file",
+    "github_multi_edit",
     "github_batch_commit",
     "github_delete_file",
+    "github_revert_commit",
     "github_upload_binary_or_zip",
     "github_stage_edit",
     "github_stage_new_file",
     "github_stage_delete",
+    "github_stage_godot_workflow",
     "github_preview_diff",
     "github_commit_and_push",
+    "github_create_issue",
+    "github_comment_issue",
 )
 
 private val GITHUB_CI_TOOLS = setOf(
@@ -57,6 +62,9 @@ private val GITHUB_CI_TOOLS = setOf(
     "github_get_workflow_logs",
     "github_get_workflow_run_logs",
     "github_trigger_workflow",
+    "github_cancel_workflow",
+    "github_wait_workflow",
+    "github_download_apk_artifact",
 )
 
 private val CODESPACE_TOOLS = setOf(
@@ -84,11 +92,11 @@ private val DEVICE_TOOLS = setOf(
 )
 
 private val WRITE_INTENT_REGEX = Regex(
-    """\b(edit|patch|fix|change|modify|update|create|delete|remove|commit|push|merge|tag|branch|refactor|write|upload|add|rename|implement)\b""",
+    """\b(edit|patch|fix|change|modify|update|create|delete|remove|commit|push|merge|tag|branch|refactor|write|upload|add|rename|implement|issue|comment|revert|godot|stage|pr|pull|multi)\b""",
     RegexOption.IGNORE_CASE,
 )
 private val CI_INTENT_REGEX = Regex(
-    """\b(build|ci|workflow|actions|apk|release|compile|gradle|lint|run_id|pipeline|test)\b""",
+    """\b(build|ci|workflow|actions?|apk|release|compile|gradle|lint|run_id|pipeline|test|cancel|wait|download|artifact|logs?)\b""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -236,7 +244,7 @@ class ChatToolFactory(
                     )
                 )
             }
-        }
+        }.distinctBy { it.name }
         val filtered = if (runtime != null) {
             tools.filter { isToolEnabledForGroups(it.name, activeGroups) }
         } else {

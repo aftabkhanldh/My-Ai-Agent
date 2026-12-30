@@ -60,4 +60,37 @@ class BackupSanitizeTest {
         val mcpHeaders = sanitized["mcpServers"]!!.jsonArray[0].jsonObject["headers"]!!.jsonArray
         assertEquals("prod", mcpHeaders[1].jsonObject["second"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun `strips github accessToken and bridge token while keeping V2 config`() {
+        val raw = Json.parseToJsonElement(
+            """
+            {
+              "gitHubConfig": {
+                "accessToken": "ghp_super_secret",
+                "login": "aftab",
+                "activeRepo": "aftab/demo"
+              },
+              "bridgeEndpoint": {
+                "url": "https://demo.app.github.dev",
+                "token": "bridge_secret_token"
+              },
+              "agentMaxSteps": 18,
+              "agentV2Config": {
+                "pairedCodespaceName": "demo-cs",
+                "voiceInputLocale": "en-IN"
+              }
+            }
+            """.trimIndent()
+        )
+
+        val sanitized = BackupManager.sanitizeSettingsElement(raw).jsonObject
+        val serialized = sanitized.toString()
+
+        assertFalse(serialized.contains("ghp_super_secret"))
+        assertFalse(serialized.contains("bridge_secret_token"))
+        assertEquals("aftab", sanitized["gitHubConfig"]!!.jsonObject["login"]!!.jsonPrimitive.content)
+        assertEquals("demo-cs", sanitized["agentV2Config"]!!.jsonObject["pairedCodespaceName"]!!.jsonPrimitive.content)
+        assertEquals("18", sanitized["agentMaxSteps"]!!.jsonPrimitive.content)
+    }
 }
