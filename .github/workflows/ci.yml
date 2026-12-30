@@ -73,6 +73,22 @@ jobs:
           chmod +x gradlew
           ./gradlew test --continue --stacktrace
 
+      - name: Run Android Lint (githubDebug)
+        id: lint
+        continue-on-error: true
+        run: ./gradlew :app:lintGithubDebug --stacktrace
+
+      - name: Upload Android Lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report-githubDebug
+          path: |
+            app/build/reports/lint-results-githubDebug.txt
+            app/build/intermediates/lint_intermediate_text_report/githubDebug/lintReportGithubDebug/lint-results-githubDebug.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Prepare optional fixed signing key for stable debug updates
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

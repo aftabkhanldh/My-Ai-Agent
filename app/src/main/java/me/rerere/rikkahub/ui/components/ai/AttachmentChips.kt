@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,11 +17,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,13 +39,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.core.net.toUri
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
@@ -48,16 +57,25 @@ import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.PaintBoard
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.files.AttachmentUploadHooks
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.github.GitHubApiClient
+import me.rerere.rikkahub.data.github.GitHubRepoRef
+import me.rerere.rikkahub.data.github.uploadFileToRepoStreaming
 import me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog
 import me.rerere.ui.sketch.SketchDialog
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import org.koin.compose.koinInject
+import java.io.File
 
 @Composable
 internal fun MediaFileInputRow(
     state: ChatInputState,
 ) {
+    val context = LocalContext.current
+    val settingsStore: SettingsStore = koinInject()
+    val gitHubApiClient: GitHubApiClient = koinInject()
     val filesManager: FilesManager = koinInject()
     val managedFiles by filesManager.observe().collectAsState(initial = emptyList())
     val displayNameByRelativePath = remember(managedFiles) {
@@ -76,6 +94,8 @@ internal fun MediaFileInputRow(
 
     // 正在哪张图片上画，非空时显示画板
     val scope = rememberCoroutineScope()
+    var openDocMenuUrl by remember { mutableStateOf<String?>(null) }
+    var pendingExtractPath by remember { mutableStateOf<String?>(null) }
     var drawingOn by remember { mutableStateOf<UIMessagePart.Image?>(null) }
     drawingOn?.let { part ->
         SketchDialog(
@@ -122,6 +142,36 @@ internal fun MediaFileInputRow(
                         tint = Color.White,
                     )
                 }
+            },
+        )
+    }
+
+    pendingExtractPath?.let { remotePath ->
+        AlertDialog(
+            onDismissRequest = { pendingExtractPath = null },
+            title = { Text("Extract archive?") },
+            text = { Text("Uploaded to $remotePath. Extract it inside the Codespace workspace now?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingExtractPath = null
+                        val extractor = AttachmentUploadHooks.codespaceExtractor
+                        if (extractor == null) {
+                            Toast.makeText(context, "Codespace bridge not connected", Toast.LENGTH_SHORT).show()
+                        } else {
+                            scope.launch {
+                                val msg = extractor(remotePath).fold(
+                                    onSuccess = { it },
+                                    onFailure = { "Extract failed: ${it.message}" },
+                                )
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                ) { Text("Extract") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingExtractPath = null }) { Text("Later") }
             },
         )
     }
@@ -189,22 +239,138 @@ internal fun MediaFileInputRow(
                 }
 
                 is UIMessagePart.Document -> {
-                    AttachmentChip(
-                        title = attachmentNameFromUrl(
-                            url = part.url,
-                            fallback = part.fileName,
-                            displayNameByRelativePath = displayNameByRelativePath,
-                            displayNameByFileName = displayNameByFileName
-                        ),
-                        leading = { AttachmentLeadingIcon(icon = HugeIcons.Files02) },
-                        onRemove = { removePart(part, part.url) }
+                    val displayName = attachmentNameFromUrl(
+                        url = part.url,
+                        fallback = part.fileName,
+                        displayNameByRelativePath = displayNameByRelativePath,
+                        displayNameByFileName = displayNameByFileName
                     )
+                    Box {
+                        AttachmentChip(
+                            title = displayName,
+                            leading = { AttachmentLeadingIcon(icon = HugeIcons.Files02) },
+                            onRemove = { removePart(part, part.url) },
+                            onClick = { openDocMenuUrl = part.url },
+                        )
+                        DropdownMenu(
+                            expanded = openDocMenuUrl == part.url,
+                            onDismissRequest = { openDocMenuUrl = null },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Upload to Repo") },
+                                onClick = {
+                                    openDocMenuUrl = null
+                                    scope.launch {
+                                        val msg = uploadAttachmentToRepo(
+                                            context = context,
+                                            settingsStore = settingsStore,
+                                            gitHubApiClient = gitHubApiClient,
+                                            uriString = part.url,
+                                            displayName = displayName,
+                                        )
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Upload to Codespace") },
+                                onClick = {
+                                    openDocMenuUrl = null
+                                    val uploader = AttachmentUploadHooks.codespaceUploader
+                                    if (uploader == null) {
+                                        Toast.makeText(
+                                            context,
+                                            "Pair a Codespace first in Settings → Codespace",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } else {
+                                        scope.launch {
+                                            val file = resolveAttachmentFile(context, part.url, displayName)
+                                            if (file == null) {
+                                                Toast.makeText(context, "Could not read attachment file", Toast.LENGTH_SHORT).show()
+                                                return@launch
+                                            }
+                                            uploader(file, displayName).fold(
+                                                onSuccess = { res ->
+                                                    Toast.makeText(context, res.summary, Toast.LENGTH_LONG).show()
+                                                    if (res.isArchive) pendingExtractPath = res.remotePath
+                                                },
+                                                onFailure = { err ->
+                                                    Toast.makeText(context, "Upload failed: ${err.message}", Toast.LENGTH_LONG).show()
+                                                },
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
 
                 else -> Unit
             }
         }
     }
+}
+
+private suspend fun resolveAttachmentFile(
+    context: Context,
+    uriString: String,
+    displayName: String,
+): File? = withContext(Dispatchers.IO) {
+    val uri = runCatching { uriString.toUri() }.getOrNull() ?: return@withContext null
+    if (uri.scheme == "file" || uri.scheme == null) {
+        val path = uri.path ?: return@withContext null
+        return@withContext File(path).takeIf { it.exists() && it.isFile }
+    }
+    val safeName = displayName.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "attachment" }
+    val out = File(context.cacheDir, "upload_$safeName")
+    runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            out.outputStream().use { output ->
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total <= 100L * 1024 * 1024) { "File exceeds 100 MB" }
+                    output.write(buf, 0, n)
+                }
+            }
+        } ?: return@withContext null
+        out
+    }.getOrNull()
+}
+
+private suspend fun uploadAttachmentToRepo(
+    context: Context,
+    settingsStore: SettingsStore,
+    gitHubApiClient: GitHubApiClient,
+    uriString: String,
+    displayName: String,
+): String {
+    val settings = settingsStore.awaitLoaded()
+    val gh = settings.gitHubConfig
+    if (!gh.isConnected || gh.activeRepo.isBlank()) {
+        return "Connect GitHub and select a repo first"
+    }
+    val repo = GitHubRepoRef.parse(gh.activeRepo) ?: return "Invalid active repo: ${gh.activeRepo}"
+    val branch = gh.activeBranch.ifBlank { gh.activeBaseBranch }
+    if (branch.isBlank()) return "Select a feature branch first"
+    val file = resolveAttachmentFile(context, uriString, displayName)
+        ?: return "Could not open attachment file"
+    val safeName = displayName.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { file.name }
+    return runCatching {
+        gitHubApiClient.uploadFileToRepoStreaming(
+            config = gh,
+            repo = repo,
+            file = file,
+            repoPath = "uploads/$safeName",
+            branch = branch,
+            message = "Upload $safeName",
+        )
+    }.getOrElse { "Upload failed: ${it.message}" }
 }
 
 @Composable

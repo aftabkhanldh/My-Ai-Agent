@@ -74,15 +74,35 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
             return "[ERROR, file not found: ${document.fileName}]"
         }
         return runCatching {
-            when (document.mime) {
-                "application/pdf" -> parsePdfAsText(file)
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(file)
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(file)
-                "application/epub+zip" -> parseEpubAsText(file)
-                else -> file.readText()
+            val lower = document.fileName.lowercase()
+            when {
+                lower.endsWith(".zip") ->
+                    me.rerere.rikkahub.agentv2.ArchiveInspector.inspectZip(file.inputStream())
+                        .toPrompt("${document.fileName} (path=${file.name})")
+                lower.endsWith(".tar.gz") || lower.endsWith(".tgz") ->
+                    me.rerere.rikkahub.agentv2.ArchiveInspector.inspectTarGz(file.inputStream())
+                        .toPrompt("${document.fileName} (path=${file.name})")
+                document.mime == "application/pdf" -> parsePdfAsText(file)
+                document.mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(file)
+                document.mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(file)
+                document.mime == "application/epub+zip" -> parseEpubAsText(file)
+                else -> readTextBounded(file, 12_000)
             }
         }.getOrElse {
             "[ERROR, failed to read file: ${document.fileName}]"
         }
     }
+
+    private fun readTextBounded(file: File, maxChars: Int): String =
+        file.bufferedReader().use { reader ->
+            val buf = CharArray(maxChars)
+            var total = 0
+            while (total < maxChars) {
+                val n = reader.read(buf, total, maxChars - total)
+                if (n < 0) break
+                total += n
+            }
+            val text = String(buf, 0, total)
+            if (file.length() > total) "$text\n[truncated; upload to Codespace to read the rest]" else text
+        }
 }

@@ -428,6 +428,8 @@ private fun ChatPageContent(
         previewMode = false
     }
 
+    val v2RuntimeTop = remember(conversation.id, loadingJob) { vm.getAgentRuntime() }
+    val v2ModelUiTop = v2RuntimeTop?.modelUiState?.collectAsStateWithLifecycle()?.value
     val liveAnimeOn = me.rerere.rikkahub.ui.theme.LocalLiveAnimeEnabled.current
     Surface(
         color = if (liveAnimeOn) Color.Transparent else MaterialTheme.colorScheme.background,
@@ -473,6 +475,7 @@ private fun ChatPageContent(
                         onOpenGitHubRepo = { showGitHubRepoSheet = true },
                         onOpenGitHubDiff = { showGitHubDiffSheet = true },
                         onOpenGitHubActions = { showGitHubActionsSheet = true },
+                        modelHeaderOverride = v2ModelUiTop?.takeIf { it.isFallback }?.headerText,
                     )
                     if (ghConfig.isConnected) {
                         ActiveRepoPillBar(
@@ -503,6 +506,173 @@ private fun ChatPageContent(
                                         type = ToastType.Info,
                                     )
                                 }
+                            },
+                        )
+                    }
+                    // RUAK V2: Quick access pills (Agent access X/6, Codespace, Live) + honest fallback banner
+                    val v2Context = androidx.compose.ui.platform.LocalContext.current
+                    val (accessGranted, accessTotal) = remember(previewMode, loadingJob) {
+                        me.rerere.rikkahub.permissions.accessSummary(v2Context)
+                    }
+                    val liveEngine by me.rerere.rikkahub.voice.VoiceAgentProvider.activeEngine.collectAsStateWithLifecycle()
+                    var hideLiveHud by remember { mutableStateOf(false) }
+                    LaunchedEffect(liveEngine) { if (liveEngine == null) hideLiveHud = false }
+
+                    val v2PillColor = if (liveAnimeOn) {
+                        me.rerere.rikkahub.ui.theme.ruakGlassSurfaceColor(0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = { navController.navigate(Screen.PermissionsCenter) },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                            color = v2PillColor,
+                        ) {
+                            Text(
+                                text = "Agent access $accessGranted/$accessTotal",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = { navController.navigate(Screen.CodespacePanel) },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                            color = v2PillColor,
+                        ) {
+                            Text(
+                                text = "Codespace",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                hideLiveHud = false
+                                runCatching {
+                                    v2Context.startActivity(
+                                        android.content.Intent(
+                                            v2Context,
+                                            me.rerere.rikkahub.voice.LiveTrampolineActivity::class.java,
+                                        )
+                                    )
+                                }
+                            },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                            color = if (liveEngine != null) Color(0xFFE0A526).copy(alpha = 0.25f)
+                            else v2PillColor,
+                        ) {
+                            Text(
+                                text = if (liveEngine != null) "Live ON" else "Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (liveEngine != null) Color(0xFFE0A526) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    val activeLive = liveEngine
+                    if (activeLive != null && !hideLiveHud) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { hideLiveHud = true },
+                            properties = androidx.compose.ui.window.DialogProperties(
+                                usePlatformDefaultWidth = false,
+                                decorFitsSystemWindows = false,
+                            ),
+                        ) {
+                            me.rerere.rikkahub.voice.LiveHud(
+                                engine = activeLive,
+                                onSwitchToText = { hideLiveHud = true },
+                                onEnd = {
+                                    me.rerere.rikkahub.voice.LiveSessionService.end(v2Context)
+                                    hideLiveHud = false
+                                },
+                            )
+                        }
+                    }
+
+                    val v2Runtime = remember(conversation.id, loadingJob) { vm.getAgentRuntime() }
+                    val v2ModelUi = v2Runtime?.modelUiState?.collectAsStateWithLifecycle()?.value
+                    val v2Paused = v2Runtime?.pausedReason?.collectAsStateWithLifecycle()?.value
+                    val v2CompactNotice = v2Runtime?.compactionNotice?.collectAsStateWithLifecycle()?.value
+                    val v2CostUnknown = v2Runtime?.costUnknown?.collectAsStateWithLifecycle()?.value == true
+                    val v2ErrorChip = v2Runtime?.errorChip?.collectAsStateWithLifecycle()?.value
+                    val v2AskPrompt = v2Runtime?.pendingFallbackPrompt?.collectAsStateWithLifecycle()?.value
+
+                    if (v2ModelUi?.isFallback == true) {
+                        Surface(
+                            color = Color(0xFFE0A526).copy(alpha = 0.18f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = v2ModelUi.headerText + if (v2CostUnknown) " · cost unknown" else "",
+                                    color = Color(0xFFE0A526),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { vm.stopGeneration() }) { Text("Stop", color = Color(0xFFFF6B6B)) }
+                                TextButton(onClick = { navController.navigate(Screen.SettingModels) }) { Text("Switch model") }
+                            }
+                        }
+                    }
+                    if (v2Paused != null || v2CompactNotice != null || v2ErrorChip != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = v2Paused ?: v2ErrorChip ?: v2CompactNotice.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (v2Paused != null) {
+                                    TextButton(onClick = { vm.continuePausedTurn() }) { Text("Continue (+8 steps)") }
+                                }
+                                TextButton(onClick = {
+                                    vm.compactV2 { summary ->
+                                        toaster.show(
+                                            if (summary != null) "Context compacted" else "Nothing old to compact yet",
+                                            type = ToastType.Info,
+                                        )
+                                    }
+                                }) { Text("Compact") }
+                            }
+                        }
+                    }
+                    if (v2AskPrompt != null) {
+                        AlertDialog(
+                            onDismissRequest = { vm.respondFallbackPrompt(false) },
+                            title = { Text("Switch to fallback model?") },
+                            text = { Text("${v2AskPrompt.reason}. Switch to ${v2AskPrompt.candidateLabel} (tight caps: 6 steps / 50K tokens)?") },
+                            confirmButton = {
+                                TextButton(onClick = { vm.respondFallbackPrompt(true) }) { Text("Switch Model") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { vm.respondFallbackPrompt(false) }) { Text("Stop") }
                             },
                         )
                     }
@@ -1018,6 +1188,7 @@ private fun TopBar(
     onOpenGitHubRepo: () -> Unit,
     onOpenGitHubDiff: () -> Unit,
     onOpenGitHubActions: () -> Unit,
+    modelHeaderOverride: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
@@ -1086,8 +1257,7 @@ private fun TopBar(
                                 val msg = node.messages.getOrNull(node.selectIndex) ?: return@forEach
                                 val usage = msg.usage ?: return@forEach
                                 tokens += (usage.promptTokens + usage.completionTokens).toLong()
-                                totalUsageMsgs += 1
-                                val msgModel = settings.findModelById(msg.modelId)
+                                           val msgModel = settings.findModelById(msg.modelId)
                                 val hint = msgModel?.findProvider(settings.providers)
                                     ?.let { me.rerere.ai.core.ModelCostCalculator.providerHint(it) }
                                 val est = msgModel?.let {
@@ -1100,8 +1270,8 @@ private fun TopBar(
                             }
                             Triple(tokens, cost, pricedCount to totalUsageMsgs)
                         }
-                        val baseSubtitle =
-                            "${assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }} / ${chatModel.displayName} (${provider.name})"
+                        val baseSubtitle = modelHeaderOverride
+                            ?: "${assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }} / ${chatModel.displayName} (${provider.name})"
                         val repoSuffix = if (!githubRepo.isNullOrBlank()) {
                             " · $githubRepo@${githubBranch.orEmpty().ifBlank { "main" }}"
                         } else {

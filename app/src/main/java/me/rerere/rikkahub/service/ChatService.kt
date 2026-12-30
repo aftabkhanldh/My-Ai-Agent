@@ -139,6 +139,7 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val draftStore: ChatDraftStore,
+    private val runtimeCoordinator: me.rerere.rikkahub.data.ai.AgentRuntimeCoordinator? = null,
     private val agentRunStore: AgentRunStore,
     private val wipCheckpointer: GitHubWipCheckpointer,
 ) {
@@ -300,6 +301,59 @@ class ChatService(
     fun getActivityFlow(conversationId: Uuid): Flow<SessionActivity?> =
         sessionManager.getActivityFlow(conversationId)
 
+    fun getAgentRuntime(conversationId: Uuid): me.rerere.rikkahub.data.ai.AgentSessionRuntime? =
+        runtimeCoordinator?.peek(conversationId)
+
+    suspend fun getOrCreateAgentRuntime(conversationId: Uuid): me.rerere.rikkahub.data.ai.AgentSessionRuntime? {
+        val coord = runtimeCoordinator ?: return null
+        val settings = settingsStore.awaitLoaded()
+        val conv = getConversation(conversationId) ?: return null
+        val model = settings.getChatModelOf(conv) ?: return null
+        val provider = model.findProvider(settings.providers)
+        return coord.getOrCreate(conversationId, settings, model, provider?.name.orEmpty())
+    }
+
+    suspend fun getOrCreateLatestConversationId(): Uuid {
+        val assistantId = settingsStore.awaitLoaded().assistantId
+        val existing = conversationRepo.getConversationsOfAssistant(assistantId).first().firstOrNull()?.id
+        if (existing != null) return existing
+        val created = Uuid.random()
+        initializeConversation(created, assistantId)
+        return created
+    }
+
+    fun continuePausedTurn(conversationId: Uuid) {
+        val runtime = runtimeCoordinator?.peek(conversationId) ?: return
+        runtime.resumeAfterPause()
+        val session = sessionManager.getOrCreate(conversationId)
+        synchronized(session) {
+            val previousJob = session.getJob()
+            val job = launchGenerationJob(conversationId = conversationId) {
+                try {
+                    previousJob?.join()
+                    ensureInitialized(session)
+                    runTurn(session, resetGuard = false)
+                    _generationDoneFlow.emit(conversationId)
+                } catch (e: Exception) {
+                    reportFailure(session, e, R.string.error_title_generation)
+                }
+            }
+            session.setJob(job)
+        }
+    }
+
+    suspend fun compactConversationV2(conversationId: Uuid): String? {
+        val coord = runtimeCoordinator ?: return null
+        val runtime = getOrCreateAgentRuntime(conversationId) ?: return null
+        val settings = settingsStore.awaitLoaded()
+        val conv = getConversation(conversationId) ?: return null
+        return coord.compactNow(runtime, settings, conv.currentMessages, force = true)
+    }
+
+    fun respondFallbackPrompt(conversationId: Uuid, approved: Boolean) {
+        runtimeCoordinator?.peek(conversationId)?.pendingFallbackPrompt?.value?.respond(approved)
+    }
+
     private fun launchGenerationJob(
         conversationId: Uuid,
         keepAliveInBackground: Boolean = true,
@@ -383,7 +437,12 @@ class ChatService(
         // settingsFlow 在启动初期还是占位值，固定配置必须基于真实设置
         val bound = conversation.bindConfig(settingsStore.awaitLoaded())
         if (bound !== conversation) conversationRepo.updateConversationConfig(bound)
-        return bound
+        val repaired = if (!bound.isAwaitingToolApproval) {
+            runtimeCoordinator?.synthesizeInterruptedToolResults(bound) ?: bound
+        } else {
+            bound
+        }
+        return repaired
     }
 
     /**
@@ -724,7 +783,11 @@ class ChatService(
      * 开了自动压缩时，工具执行完发现上下文占用达到阈值就在这里压缩，之后的步骤写进检查点后面新的一条回复。
      * 失败时报告错误、暂停消息队列并返回 [TurnResult.Failed]；取消时直接抛出。
      */
-    private suspend fun runTurn(session: ConversationSession, regenerateNodeId: Uuid? = null): TurnResult {
+    private suspend fun runTurn(
+        session: ConversationSession,
+        regenerateNodeId: Uuid? = null,
+        resetGuard: Boolean = true,
+    ): TurnResult {
         val conversationId = session.id
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
         session.replyMessageId.value = null
@@ -782,6 +845,20 @@ class ChatService(
                     triggerWipCheckpoint(session, ghRepo, ghBranch, ghBase, reason)
                 },
             )
+            val runtime = runtimeCoordinator?.getOrCreate(
+                conversationId = conversationId,
+                settings = settings,
+                model = turn.model,
+                providerName = turn.providerSetting.name,
+            )
+            if (runtime != null && regenerateNodeId == null) {
+                val primaryRef = me.rerere.rikkahub.agentv2.ModelRef(
+                    provider = turn.providerSetting.name,
+                    id = turn.model.modelId,
+                    label = turn.model.displayName.ifBlank { turn.model.modelId },
+                )
+                runtime.startNewTurn(settings, primaryRef)
+            }
             triedModelIds.add(turn.model.id)
             agentRunStore.update(cid) { existing ->
                 SavedAgentRun(
@@ -800,7 +877,7 @@ class ChatService(
                     completedSideEffects = existing?.completedSideEffects.orEmpty(),
                 )
             }
-            senderName = if (turn.assistant.useAssistantAvatar) {
+            senderName = runtime?.modelUiState?.value?.active?.label ?: if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
                 turn.model.displayName
@@ -832,6 +909,9 @@ class ChatService(
                             }
                             true
                         },
+                        onActualModel = { modelId, isFallback ->
+                            senderName = if (isFallback) "Fallback Active: $modelId" else modelId
+                        },
                         skipAlreadyExecutedTool = { tool ->
                             if (tool.toolName !in AgentRunStore.IDEMPOTENT_SIDE_EFFECT_TOOLS) {
                                 null
@@ -855,16 +935,25 @@ class ChatService(
                                 is AgentEvent.MessageUpdated -> {
                                     // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
                                     session.processingStatus.value = null
-                                    session.update { it.upsertMessage(replyNodeId, event.message) }
-                                    session.replyMessageId.value = event.message.id
+                                    val actual = runtime?.modelUiState?.value
+                                    val stamped = if (actual != null) {
+                                        event.message.copy(
+                                            actualModelId = actual.active.id,
+                                            isFallback = actual.isFallback,
+                                        )
+                                    } else {
+                                        event.message
+                                    }
+                                    session.update { it.upsertMessage(replyNodeId, stamped) }
+                                    session.replyMessageId.value = stamped.id
                                     // 通知等边缘副作用由 ChatNotificationManager 消费；
                                     // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
                                     appEventBus.tryEmit(
-                                        AppEvent.ChatGenerationUpdate(conversationId, event.message, senderName)
+                                        AppEvent.ChatGenerationUpdate(conversationId, stamped, senderName)
                                     )
-                                    val lastTool = event.message.parts.lastOrNull { it is UIMessagePart.Tool } as? UIMessagePart.Tool
-                                    val msgSteps = (event.message.stepCount ?: 0).coerceAtLeast(currentStep)
-                                    if (event.message.endsWithExecutedTool()) {
+                                    val lastTool = stamped.parts.lastOrNull { it is UIMessagePart.Tool } as? UIMessagePart.Tool
+                                    val msgSteps = (stamped.stepCount ?: 0).coerceAtLeast(currentStep)
+                                    if (stamped.endsWithExecutedTool()) {
                                         currentStep = msgSteps
                                         saveTurnCheckpoint(session)
                                         val actionLabel = lastTool?.toolName?.let { "Completed $it" }
@@ -874,7 +963,7 @@ class ChatService(
                                                 status = AgentRunStatus.RUNNING,
                                                 step = currentStep,
                                                 lastToolName = lastTool?.toolName ?: prev.lastToolName,
-                                                totalTokensUsed = (event.message.usage?.totalTokens ?: 0).toLong().coerceAtLeast(prev.totalTokensUsed),
+                                                totalTokensUsed = (stamped.usage?.totalTokens ?: 0).toLong().coerceAtLeast(prev.totalTokensUsed),
                                                 recentActions = if (actionLabel != null && prev.recentActions.lastOrNull() != actionLabel) {
                                                     (prev.recentActions + actionLabel).takeLast(8)
                                                 } else {
@@ -989,6 +1078,10 @@ class ChatService(
                         }
                         throw e
                     }
+                    if (finishReason == AgentFinishReason.StepLimitReached && runtime?.pausedReason?.value == null) {
+                        runtime?.setPausedReason("Step limit reached (${request.maxSteps} tool steps).")
+                    }
+                    if (runtime?.pausedReason?.value != null) break
                     if (finishReason != AgentFinishReason.Paused) break
 
                     afterCompression = compressMidTurn(session)

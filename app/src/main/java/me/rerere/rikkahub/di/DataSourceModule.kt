@@ -98,6 +98,10 @@ val dataSourceModule = module {
     }
 
     single {
+        get<AppDatabase>().agentStateDao()
+    }
+
+    single {
         get<AppDatabase>().genMediaDao()
     }
 

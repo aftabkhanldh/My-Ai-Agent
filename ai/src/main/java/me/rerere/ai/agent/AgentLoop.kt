@@ -323,27 +323,31 @@ internal class AgentLoop(
                 sanitized.element
             }
             is ToolArgsSanitizer.Result.Invalid -> {
-                val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
-                consecutiveMalformedByTool[tool.toolName] = attempts
-                val reason = "Invalid tool arguments JSON for ${tool.toolName}: ${sanitized.reason}"
-                val payload = buildJsonObject {
-                    put("error", reason)
-                    put("expected_schema", sanitized.expectedSchema)
-                    put("retry_attempt", attempts)
-                    put("retry_allowed", attempts <= MAX_TOOL_CORRECTION_RETRIES)
-                    put(
-                        "instruction",
-                        if (attempts <= MAX_TOOL_CORRECTION_RETRIES) {
-                            "Fix the JSON arguments to match expected_schema and call ${tool.toolName} again (retry $attempts/$MAX_TOOL_CORRECTION_RETRIES)."
-                        } else {
-                            "Arguments were invalid $attempts times. Stopping so the user can retry or switch model."
-                        },
-                    )
-                }.toString()
-                if (attempts > MAX_TOOL_CORRECTION_RETRIES) {
-                    exhaustedToolFailure = AgentFinishReason.ToolCallFailed(tool.toolName, reason, attempts)
+                if (request.delegateArgRepair) {
+                    kotlinx.serialization.json.JsonPrimitive(tool.input)
+                } else {
+                    val attempts = (consecutiveMalformedByTool[tool.toolName] ?: 0) + 1
+                    consecutiveMalformedByTool[tool.toolName] = attempts
+                    val reason = "Invalid tool arguments JSON for ${tool.toolName}: ${sanitized.reason}"
+                    val payload = buildJsonObject {
+                        put("error", reason)
+                        put("expected_schema", sanitized.expectedSchema)
+                        put("retry_attempt", attempts)
+                        put("retry_allowed", attempts <= MAX_TOOL_CORRECTION_RETRIES)
+                        put(
+                            "instruction",
+                            if (attempts <= MAX_TOOL_CORRECTION_RETRIES) {
+                                "Fix the JSON arguments to match expected_schema and call ${tool.toolName} again (retry $attempts/$MAX_TOOL_CORRECTION_RETRIES)."
+                            } else {
+                                "Arguments were invalid $attempts times. Stopping so the user can retry or switch model."
+                            },
+                        )
+                    }.toString()
+                    if (attempts > MAX_TOOL_CORRECTION_RETRIES) {
+                        exhaustedToolFailure = AgentFinishReason.ToolCallFailed(tool.toolName, reason, attempts)
+                    }
+                    return listOf(UIMessagePart.Text(payload))
                 }
-                return listOf(UIMessagePart.Text(payload))
             }
         }
         definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }

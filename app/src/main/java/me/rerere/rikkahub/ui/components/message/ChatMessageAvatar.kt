@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -103,13 +104,26 @@ fun ChatMessageAssistantAvatar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (settings.displaySetting.showModelName) {
+                    if (settings.displaySetting.showModelName || message.isFallback) {
                         Text(
-                            text = model.displayName,
+                            text = message.actualModelId?.takeIf { it.isNotBlank() && message.isFallback } ?: model.displayName,
                             style = MaterialTheme.typography.labelLargeEmphasized,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    if (message.isFallback) {
+                        androidx.compose.material3.Surface(
+                            color = androidx.compose.ui.graphics.Color(0xFFE0A526).copy(alpha = 0.2f),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = "Fallback",
+                                color = androidx.compose.ui.graphics.Color(0xFFE0A526),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
             }

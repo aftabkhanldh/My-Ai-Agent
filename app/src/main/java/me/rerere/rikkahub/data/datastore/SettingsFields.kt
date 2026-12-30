@@ -257,6 +257,16 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
 
         // Legacy preference key kept for schema compatibility
         plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },
+
+        // RUAK AGENT V2 additive reliability / cost / codespace / voice fields
+        plain(MAX_STEPS, Settings::agentMaxSteps) { copy(agentMaxSteps = it) },
+        plain(MAX_READ_STREAK, Settings::agentMaxReadStreak) { copy(agentMaxReadStreak = it) },
+        plain(MAX_TOKENS_TURN, Settings::agentMaxTokensPerTurn) { copy(agentMaxTokensPerTurn = it) },
+        plain(MAX_COST_TURN, Settings::agentMaxCostPerTurnUsd) { copy(agentMaxCostPerTurnUsd = it) },
+        plain(COMPACT_THRESHOLD, Settings::agentCompactThresholdTokens) { copy(agentCompactThresholdTokens = it) },
+        plain(FALLBACK_POLICY, Settings::agentFallbackPolicy) { copy(agentFallbackPolicy = it) },
+        json(AGENT_V2_CONFIG, Settings::agentV2Config) { copy(agentV2Config = it) },
+        encryptedJson(BRIDGE_ENDPOINT, Settings::bridgeEndpoint) { copy(bridgeEndpoint = it) },
     )
 }
 

@@ -587,26 +587,6 @@ internal fun createGitHubPhase3Tools(
             },
         ),
         Tool(
-            name = "github_list_releases",
-            description = "List releases in the connected repository (read-only; publishing releases always requires manual confirmation).",
-            parameters = {
-                InputSchema.Obj(
-                    properties = buildJsonObject {
-                        put("limit", buildJsonObject { put("type", "integer") })
-                    },
-                )
-            },
-            needsApproval = { false },
-            execute = { input ->
-                val limit = input.jsonObject["limit"]?.jsonPrimitive?.intOrNull ?: 10
-                val releases = gitHubClient.listReleases(gitHubConfig, repoRef, limit)
-                val summary = releases.joinToString("\n") { r ->
-                    "${r.tagName} (${r.name}) — ${if (r.prerelease) "pre-release" else "release"}, assets: ${r.assetNames.joinToString(", ")}"
-                }
-                listOf(UIMessagePart.Text(PromptInjectionGuard.wrapUntrustedData("releases", summary.ifBlank { "(no releases)" }, token)))
-            },
-        ),
-        Tool(
             name = "github_read_release",
             description = "Read release notes and asset names for a tag (or 'latest').",
             parameters = {

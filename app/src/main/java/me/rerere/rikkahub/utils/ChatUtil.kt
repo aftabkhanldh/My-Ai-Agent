@@ -55,11 +55,17 @@ private val ALLOWED_FILE_EXTENSIONS = setOf(
     "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx",
     "rs", "cs", "markdown", "mdx",
     "toml", "ini", "env", "gradle", "kts", "properties",
-    "proto", "graphql", "gql", "yml", "yaml"
+    "proto", "graphql", "gql", "yml", "yaml",
+    "zip", "tgz", "gz", "gd", "gdshader", "tscn", "tres", "godot", "cfg",
 )
 
 fun isAllowedFileType(fileName: String, mime: String): Boolean {
+    val lower = fileName.lowercase()
+    if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz") || lower.endsWith(".zip")) return true
+    if (me.rerere.rikkahub.agentv2.ArchiveInspector.classify(fileName, mime) !=
+        me.rerere.rikkahub.agentv2.AttachmentKind.UNSUPPORTED
+    ) return true
     if (mime in ALLOWED_MIME_TYPES || mime.startsWith("text/")) return true
-    val extension = fileName.substringAfterLast('.', "").lowercase()
+    val extension = lower.substringAfterLast('.', "")
     return extension in ALLOWED_FILE_EXTENSIONS
 }

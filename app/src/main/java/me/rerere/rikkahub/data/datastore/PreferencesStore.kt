@@ -201,6 +201,16 @@ class SettingsStore internal constructor(
         // 赞助提醒
         val SPONSOR_ALERT_DISMISSED_AT = intPreferencesKey("sponsor_alert_dismissed_at")
 
+        // RUAK AGENT V2 (additive only; never touch existing keys)
+        val MAX_STEPS = intPreferencesKey("max_steps")
+        val MAX_READ_STREAK = intPreferencesKey("max_read_streak")
+        val MAX_TOKENS_TURN = intPreferencesKey("max_tokens_turn")
+        val MAX_COST_TURN = floatPreferencesKey("max_cost_turn")
+        val COMPACT_THRESHOLD = intPreferencesKey("compact_threshold")
+        val FALLBACK_POLICY = stringPreferencesKey("fallback_policy")
+        val AGENT_V2_CONFIG = stringPreferencesKey("agent_v2_config")
+        val BRIDGE_ENDPOINT = stringPreferencesKey("bridge_endpoint")
+
         // Uses the same DataStore singleton without starting settings flows or requiring Koin.
         internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int) {
             require(!settings.init) { "Cannot restore uninitialized settings" }

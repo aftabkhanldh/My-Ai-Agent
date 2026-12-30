@@ -99,6 +99,20 @@ val appModule = module {
     }
 
     single {
+        me.rerere.rikkahub.codespace.BridgeSessionManager(
+            okHttpClient = get(),
+            settingsStore = get(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.codespace.CodespaceSetupService(
+            context = get(),
+            gitHubClient = get(),
+        )
+    }
+
+    single {
         ChatToolFactory(
             context = get(),
             memoryRepository = get(),
@@ -111,6 +125,21 @@ val appModule = module {
             gitHubClient = get(),
             gitHubStagingStore = get(),
             apiConnectorClient = get(),
+            agentStateDao = get(),
+            attachmentStore = get(),
+            codespaceToolsProvider = { settings, _ ->
+                me.rerere.rikkahub.data.ai.tools.createCodespaceTools(
+                    settings = settings,
+                    bridgeManager = get(),
+                    attachmentStore = get(),
+                )
+            },
+            deviceToolsProvider = { convId ->
+                me.rerere.rikkahub.data.ai.tools.createDeviceTools(
+                    conversationId = convId,
+                    runtimeCoordinator = get(),
+                )
+            },
             agentRunStore = get(),
         )
     }
@@ -123,6 +152,14 @@ val appModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.ai.AgentRuntimeCoordinator(
+            context = get(),
+            providerManager = get(),
+            agentStateDao = get(),
+        )
+    }
+
+    single {
         ChatRequestFactory(
             context = get(),
             providerManager = get(),
@@ -131,6 +168,7 @@ val appModule = module {
             memoryRepository = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
+            runtimeCoordinator = get(),
         )
     }
 
@@ -150,6 +188,7 @@ val appModule = module {
             folderRepository = get(),
             backgroundShellManager = get(),
             draftStore = get(),
+            runtimeCoordinator = get(),
             agentRunStore = get(),
             wipCheckpointer = get(),
         )

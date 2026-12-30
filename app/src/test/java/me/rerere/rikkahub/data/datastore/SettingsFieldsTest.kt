@@ -228,6 +228,27 @@ private val SAMPLE = Settings(
     webServerLocalhostOnly = true,
     backupReminderConfig = BackupReminderConfig(enabled = true),
     sponsorAlertDismissedAt = 7,
+    agentMaxSteps = 20,
+    agentMaxReadStreak = 8,
+    agentMaxTokensPerTurn = 200_000,
+    agentMaxCostPerTurnUsd = 1.25f,
+    agentCompactThresholdTokens = 45_000,
+    agentFallbackPolicy = "AUTO_TIGHT",
+    agentV2Config = AgentV2Config(
+        modelPrices = listOf(ModelPriceEntry("gpt-4o", 2.5, 1.25, 10.0)),
+        fallbackModelIds = listOf("model-2"),
+        bridgeUrlOverride = "https://override.example.com",
+        voiceInputLocale = "hi-IN",
+        voiceBargeIn = true,
+        sensitivePackages = listOf("bank"),
+        pairedCodespaceName = "cs-1",
+        pairedCodespaceRepo = "o/r",
+        pairedCodespaceBranch = "main",
+    ),
+    bridgeEndpoint = BridgeEndpointConfig(
+        url = "https://bridge.example.com",
+        token = "secret-bridge-token-123456",
+    ),
 )
 
 private val STORED_KEYS = setOf(
@@ -288,4 +309,12 @@ private val STORED_KEYS = setOf(
     "quick_messages",
     "backup_reminder_config",
     "sponsor_alert_dismissed_at",
+    "max_steps",
+    "max_read_streak",
+    "max_tokens_turn",
+    "max_cost_turn",
+    "compact_threshold",
+    "fallback_policy",
+    "agent_v2_config",
+    "bridge_endpoint",
 )

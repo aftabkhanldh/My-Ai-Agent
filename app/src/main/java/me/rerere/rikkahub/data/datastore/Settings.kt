@@ -95,10 +95,63 @@ data class Settings(
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val sponsorAlertDismissedAt: Int = 0,
+    // RUAK AGENT V2 additive reliability / cost / codespace / voice settings
+    val agentMaxSteps: Int = 12,
+    val agentMaxReadStreak: Int = 6,
+    val agentMaxTokensPerTurn: Int = 150_000,
+    val agentMaxCostPerTurnUsd: Float = 0.50f,
+    val agentCompactThresholdTokens: Int = 35_000,
+    val agentFallbackPolicy: String = "ASK",
+    val agentV2Config: AgentV2Config = AgentV2Config(),
+    val bridgeEndpoint: BridgeEndpointConfig = BridgeEndpointConfig(),
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
         fun dummy() = Settings(init = true)
+    }
+}
+
+@Serializable
+data class BridgeEndpointConfig(
+    val url: String = "",
+    val token: String = "",
+)
+
+@Serializable
+data class ModelPriceEntry(
+    val modelPattern: String,
+    val inputPerMillionUsd: Double,
+    val cachedInputPerMillionUsd: Double = 0.0,
+    val outputPerMillionUsd: Double,
+)
+
+@Serializable
+data class AgentV2Config(
+    val modelPrices: List<ModelPriceEntry> = emptyList(),
+    val fallbackModelIds: List<String> = emptyList(),
+    val bridgeUrlOverride: String = "",
+    val voiceInputLocale: String = "en-IN",
+    val voiceBargeIn: Boolean = false, // Default Tap until tested on device
+    val sensitivePackages: List<String> = DEFAULT_SENSITIVE_PACKAGES,
+    val pairedCodespaceName: String = "",
+    val pairedCodespaceRepo: String = "",
+    val pairedCodespaceBranch: String = "",
+) {
+    companion object {
+        val DEFAULT_SENSITIVE_PACKAGES = listOf(
+            "bank",
+            "paisa",
+            "phonepe",
+            "paytm",
+            "wallet",
+            "upi",
+            "authenticator",
+            "password",
+            "bitwarden",
+            "keepass",
+            "1password",
+            "com.android.settings.password",
+        )
     }
 }
 

@@ -21,7 +21,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
@@ -107,6 +109,9 @@ class RikkaHubApp : Application() {
             }
         )
 
+        // Wire RUAK V2 overlay, accessibility blocklist, and live voice hooks (no disk/network)
+        initRuakV2Hooks()
+
         StartupCoordinator.completeStage(StartupStage.CORE_SERVICES)
         StartupCoordinator.markAppCreateDone()
 
@@ -187,6 +192,114 @@ class RikkaHubApp : Application() {
             }?.forEach { it.deleteRecursively() }
         }.onFailure {
             Log.w(TAG, "cleanupStaleBackupDirs failed", it)
+        }
+    }
+
+    private fun initRuakV2Hooks() {
+        val settingsStore = get<SettingsStore>()
+        val chatService = get<me.rerere.rikkahub.service.ChatService>()
+        val appScope = get<AppScope>()
+
+        me.rerere.rikkahub.overlay.RuakAccessibilityService.sensitivePackagesProvider = {
+            settingsStore.settingsFlow.value.agentV2Config.sensitivePackages
+        }
+        me.rerere.rikkahub.voice.VoiceAgentProvider.settingsProvider = {
+            val v2 = settingsStore.settingsFlow.value.agentV2Config
+            me.rerere.rikkahub.voice.VoiceSettingsSnapshot(
+                inputLocale = v2.voiceInputLocale.ifBlank { "en-IN" },
+                voiceBargeIn = v2.voiceBargeIn,
+            )
+        }
+        val activeVoiceConvId = kotlin.uuid.Uuid.random()
+        me.rerere.rikkahub.overlay.OverlayHostProvider.host = object : me.rerere.rikkahub.overlay.OverlayHost {
+            override fun statusLine(): String {
+                val s = settingsStore.settingsFlow.value
+                val repo = s.gitHubConfig.activeRepo.ifBlank { "No repo" }
+                val br = s.gitHubConfig.activeBranch.ifBlank { s.gitHubConfig.activeBaseBranch.ifBlank { "main" } }
+                val bridge = if (get<me.rerere.rikkahub.codespace.BridgeSessionManager>().state.value.connected) "live" else "offline"
+                return "$repo · $br · $bridge"
+            }
+
+            override fun send(text: String) {
+                appScope.launch {
+                    val target = chatService.getOrCreateLatestConversationId()
+                    chatService.sendMessage(target, listOf(me.rerere.ai.ui.UIMessagePart.Text(text)))
+                }
+            }
+
+            override fun sendWithScreenContext(text: String) {
+                val screen = me.rerere.rikkahub.overlay.RuakAccessibilityService.get()?.describeScreen()
+                    ?: "ERROR: Accessibility service is disabled."
+                val payload = "${me.rerere.rikkahub.data.ai.tools.UNTRUSTED_SCREEN_PREFIX}\n$screen\n\nUser request: $text"
+                send(payload)
+            }
+
+            override fun startDictation() {
+                openApp()
+            }
+
+            override fun toggleLive() {
+                runCatching {
+                    val intent = Intent(this@RikkaHubApp, me.rerere.rikkahub.voice.LiveTrampolineActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                }
+            }
+
+            override fun openApp() {
+                runCatching {
+                    val intent = Intent(this@RikkaHubApp, RouteActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    startActivity(intent)
+                }
+            }
+        }
+        me.rerere.rikkahub.voice.VoiceAgentProvider.agent = me.rerere.rikkahub.voice.VoiceAgent { userText ->
+            kotlinx.coroutines.flow.callbackFlow {
+                val convId = activeVoiceConvId
+                chatService.initializeConversation(convId)
+                var seenLen = 0
+                val seenTools = mutableSetOf<String>()
+                var confirmationNotified = false
+                chatService.sendMessage(convId, listOf(me.rerere.ai.ui.UIMessagePart.Text(userText)))
+                val job = launch {
+                    chatService.getConversationFlow(convId).collect { conv ->
+                        val last = conv.currentMessages.lastOrNull() ?: return@collect
+                        if (last.role != me.rerere.ai.core.MessageRole.ASSISTANT) return@collect
+                        val text = last.toText()
+                        if (text.length > seenLen) {
+                            trySend(me.rerere.rikkahub.voice.VoiceAgentEvent.TextDelta(text.substring(seenLen)))
+                            seenLen = text.length
+                        }
+                        last.getTools().forEach { tool ->
+                            if (seenTools.add("start:${tool.toolCallId}")) {
+                                trySend(me.rerere.rikkahub.voice.VoiceAgentEvent.ToolStarted(tool.toolName))
+                            }
+                            if (tool.isPending && !confirmationNotified) {
+                                confirmationNotified = true
+                                trySend(me.rerere.rikkahub.voice.VoiceAgentEvent.NeedsConfirmation)
+                            }
+                            if (tool.isExecuted && seenTools.add("done:${tool.toolCallId}")) {
+                                val ok = !tool.output.toString().contains("ERROR", ignoreCase = true)
+                                trySend(me.rerere.rikkahub.voice.VoiceAgentEvent.ToolFinished(tool.toolName, ok))
+                            }
+                        }
+                    }
+                }
+                val doneJob = launch {
+                    kotlinx.coroutines.delay(600)
+                    chatService.getGenerationJobStateFlow(convId).collect { gJob ->
+                        if (gJob == null) {
+                            trySend(me.rerere.rikkahub.voice.VoiceAgentEvent.Done)
+                            close()
+                        }
+                    }
+                }
+                awaitClose {
+                    job.cancel()
+                    doneJob.cancel()
+                }
+            }
         }
     }
 

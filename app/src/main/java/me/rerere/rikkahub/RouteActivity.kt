@@ -723,6 +723,25 @@ class RouteActivity : ComponentActivity() {
                                 SettingWebPage()
                             }
 
+                            entry<Screen.SettingAgentGuard> {
+                                me.rerere.rikkahub.ui.pages.setting.SettingAgentGuardPage()
+                            }
+
+                            entry<Screen.PermissionsCenter> {
+                                me.rerere.rikkahub.permissions.PermissionsCenterPage()
+                            }
+
+                            entry<Screen.CodespacePanel> {
+                                me.rerere.rikkahub.codespace.CodespacePanelPage()
+                            }
+
+                            entry<Screen.NativeTerminal> { key ->
+                                me.rerere.rikkahub.codespace.NativeTerminalPage(
+                                    sessionName = key.sessionName,
+                                    agentMode = key.agentMode,
+                                )
+                            }
+
                             entry<Screen.Debug> {
                                 DebugPage()
                             }
@@ -1033,6 +1052,21 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingWeb : Screen
+
+    @Serializable
+    data object SettingAgentGuard : Screen
+
+    @Serializable
+    data object PermissionsCenter : Screen
+
+    @Serializable
+    data object CodespacePanel : Screen
+
+    @Serializable
+    data class NativeTerminal(
+        val sessionName: String = "main",
+        val agentMode: Boolean = false,
+    ) : Screen
 
     @Serializable
     data object Debug : Screen

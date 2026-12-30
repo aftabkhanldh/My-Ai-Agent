@@ -41,26 +41,27 @@ class GitHubApiException(
  * Uses the app's shared OkHttpClient so proxy rules and redacted debug logging apply automatically.
  */
 class GitHubApiClient(
-    private val okHttpClient: OkHttpClient,
-    private val json: Json = Json { ignoreUnknownKeys = true },
+    internal val okHttpClient: OkHttpClient,
+    internal val json: Json = Json { ignoreUnknownKeys = true },
 ) {
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    internal val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun verifyToken(
         token: String,
         apiBaseUrl: String = GitHubConfig.DEFAULT_GITHUB_API_BASE_URL,
     ): GitHubUser = withContext(Dispatchers.IO) {
-        val cleanToken = token.trim()
+        val cleanToken = sanitizeToken(token)
         require(cleanToken.isNotEmpty()) { "GitHub token cannot be empty" }
+        val cleanBase = normalizeApiBaseUrl(apiBaseUrl)
         val request = buildRequest(
-            baseUrl = apiBaseUrl,
+            baseUrl = cleanBase,
             path = "/user",
             token = cleanToken,
         )
         okHttpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
-                throw parseApiError(response.code, body)
+                throw parseApiError(response.code, body, response, "/user")
             }
             val obj = json.parseToJsonElement(body).jsonObject
             val scopes = response.header("X-OAuth-Scopes")
@@ -1175,12 +1176,12 @@ class GitHubApiClient(
         parseRelease(json.parseToJsonElement(body).jsonObject)
     }
 
-    private fun executeGet(config: GitHubConfig, path: String): String {
+    internal fun executeGet(config: GitHubConfig, path: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
         return executeText(request, path)
     }
 
-    private fun executePost(config: GitHubConfig, path: String, bodyJson: String): String {
+    internal fun executePost(config: GitHubConfig, path: String, bodyJson: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .post(bodyJson.toRequestBody(jsonMediaType))
@@ -1188,7 +1189,7 @@ class GitHubApiClient(
         return executeText(request, path)
     }
 
-    private fun executePatch(config: GitHubConfig, path: String, bodyJson: String): String {
+    internal fun executePatch(config: GitHubConfig, path: String, bodyJson: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .patch(bodyJson.toRequestBody(jsonMediaType))
@@ -1196,7 +1197,7 @@ class GitHubApiClient(
         return executeText(request, path)
     }
 
-    private fun executePut(config: GitHubConfig, path: String, bodyJson: String): String {
+    internal fun executePut(config: GitHubConfig, path: String, bodyJson: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .put(bodyJson.toRequestBody(jsonMediaType))
@@ -1204,7 +1205,7 @@ class GitHubApiClient(
         return executeText(request, path)
     }
 
-    private fun executeDelete(config: GitHubConfig, path: String): String {
+    internal fun executeDelete(config: GitHubConfig, path: String): String {
         val request = buildRequest(config.apiBaseUrl, path, config.accessToken)
             .newBuilder()
             .delete()
@@ -1212,7 +1213,7 @@ class GitHubApiClient(
         return executeText(request, path)
     }
 
-    private fun executeText(request: Request, path: String = ""): String {
+    internal fun executeText(request: Request, path: String = ""): String {
         okHttpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
@@ -1222,18 +1223,21 @@ class GitHubApiClient(
         }
     }
 
-    private fun buildRequest(
+    internal fun buildRequest(
         baseUrl: String,
         path: String,
         token: String,
         accept: String = "application/vnd.github+json",
     ): Request {
-        val root = baseUrl.trim().trimEnd('/').ifEmpty { GitHubConfig.DEFAULT_GITHUB_API_BASE_URL }
+        val root = normalizeApiBaseUrl(baseUrl)
+        val cleanToken = sanitizeToken(token)
+        require(cleanToken.isNotEmpty()) { "GitHub token is empty. Sign in via Settings → GitHub." }
         return Request.Builder()
             .url("$root$path")
             .header("Accept", accept)
-            .header("Authorization", "Bearer ${token.trim()}")
+            .header("Authorization", "Bearer $cleanToken")
             .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "RUAK-AGENT-Android")
             .get()
             .build()
     }
@@ -1287,15 +1291,13 @@ class GitHubApiClient(
         assetNames = obj["assets"]?.jsonArray?.mapNotNull { it.jsonObject.stringOrNull("name") }.orEmpty(),
     )
 
-    private fun parseApiError(
+    internal fun parseApiError(
         statusCode: Int,
         rawBody: String,
         response: okhttp3.Response? = null,
         requestPath: String = "",
     ): GitHubApiException {
-        val messageFromJson = runCatching {
-            json.parseToJsonElement(rawBody).jsonObject.stringOrNull("message")
-        }.getOrNull()
+        val parsedDetails = extractGitHubErrorDetails(rawBody, json)
         val missingHint = suggestMissingPermission(
             statusCode = statusCode,
             requestPath = requestPath,
@@ -1303,6 +1305,7 @@ class GitHubApiClient(
             acceptedScopesHeader = response?.header("X-Accepted-OAuth-Scopes"),
         )
         val hint = when (statusCode) {
+            400 -> "Bad request — check API base URL, branch/repo name, or request headers."
             401 -> "Authentication failed — check or regenerate your GitHub token."
             403 -> missingHint ?: "Forbidden — verify fine-grained PAT permissions or API rate limit."
             404 -> missingHint ?: "Not found — check repository/branch name and token access."
@@ -1310,8 +1313,14 @@ class GitHubApiClient(
             422 -> "Validation failed."
             else -> ""
         }
-        val combined = listOfNotNull(messageFromJson?.takeIf { it.isNotBlank() }, hint.takeIf { it.isNotBlank() })
-            .joinToString(" — ")
+        val reqId = response?.header("X-GitHub-Request-Id")?.takeIf { it.isNotBlank() }
+        val parts = buildList {
+            if (!parsedDetails.isNullOrBlank()) add(parsedDetails)
+            if (hint.isNotBlank()) add(hint)
+            if (reqId != null && parsedDetails.isNullOrBlank()) add("req=$reqId")
+            if (requestPath.isNotBlank() && parsedDetails.isNullOrBlank()) add("path=${requestPath.substringBefore('?')}")
+        }
+        val combined = parts.joinToString(" — ")
             .ifBlank { "GitHub API request failed (HTTP $statusCode)" }
         val redacted = SensitiveDataRedactor.redactText(combined) ?: combined
         return GitHubApiException(statusCode, "HTTP $statusCode: $redacted")
@@ -1487,6 +1496,66 @@ class GitHubApiClient(
                     }
                 }
             )
+        }
+
+        internal fun sanitizeToken(raw: String): String {
+            var cleaned = raw
+                .replace("\u200B", "")
+                .replace("\uFEFF", "")
+                .replace("\r", "")
+                .replace("\n", "")
+                .replace("\t", "")
+                .trim()
+            if (cleaned.startsWith("Bearer ", ignoreCase = true)) {
+                cleaned = cleaned.substring(7).trim()
+            } else if (cleaned.startsWith("token ", ignoreCase = true)) {
+                cleaned = cleaned.substring(6).trim()
+            }
+            return cleaned
+        }
+
+        internal fun normalizeApiBaseUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return GitHubConfig.DEFAULT_GITHUB_API_BASE_URL
+            val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
+            require(withScheme.startsWith("https://", ignoreCase = true) || withScheme.startsWith("http://", ignoreCase = true)) {
+                "Invalid GitHub API base URL scheme. Use https://api.github.com"
+            }
+            return withScheme
+        }
+
+        internal fun extractGitHubErrorDetails(rawBody: String, json: Json): String? {
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty()) return null
+            val fromJson = runCatching {
+                val obj = json.parseToJsonElement(trimmed).jsonObject
+                val primary = obj.stringOrNull("message")?.takeIf { it.isNotBlank() }
+                    ?: obj.stringOrNull("error_description")?.takeIf { it.isNotBlank() }
+                    ?: obj.stringOrNull("error")?.takeIf { it.isNotBlank() }
+                val errorsList = (obj["errors"] as? JsonArray)?.mapNotNull { elem ->
+                    when (elem) {
+                        is JsonPrimitive -> elem.contentOrNull?.takeIf { it.isNotBlank() }
+                        is JsonObject -> {
+                            val msg = elem.stringOrNull("message")?.takeIf { it.isNotBlank() }
+                            val field = elem.stringOrNull("field")?.takeIf { it.isNotBlank() }
+                            val code = elem.stringOrNull("code")?.takeIf { it.isNotBlank() }
+                            when {
+                                msg != null -> msg
+                                field != null && code != null -> "$field: $code"
+                                code != null -> code
+                                else -> null
+                            }
+                        }
+                        else -> null
+                    }
+                }.orEmpty()
+                buildList {
+                    if (primary != null) add(primary)
+                    if (errorsList.isNotEmpty()) add(errorsList.take(3).joinToString("; "))
+                }.joinToString(" | ").takeIf { it.isNotBlank() }
+            }.getOrNull()
+            if (fromJson != null) return fromJson
+            return trimmed.replace(Regex("\\s+"), " ").take(300)
         }
 
         private fun encSeg(value: String): String =

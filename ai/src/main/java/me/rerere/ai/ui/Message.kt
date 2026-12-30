@@ -36,6 +36,12 @@ data class UIMessage(
     val translation: String? = null,
     // 压缩检查点：此消息是它之前全部历史的摘要，组装请求时从最后一个检查点开始取
     val isContextCheckpoint: Boolean = false,
+    // RUAK V2: provider-reported model id (truth badge even after switching back)
+    val actualModelId: String? = null,
+    // RUAK V2: true when this message was served by a fallback or rerouted model
+    val isFallback: Boolean = false,
+    // RUAK V2: optional compact summary for context hygiene
+    val collapsedSummary: String? = null,
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
