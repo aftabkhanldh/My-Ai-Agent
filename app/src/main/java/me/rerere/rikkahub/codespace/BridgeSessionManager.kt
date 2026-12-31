@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.agentv2.ArchiveInspector
 import me.rerere.rikkahub.agentv2.AttachmentKind
@@ -43,6 +44,15 @@ class BridgeSessionManager(
     private val _state = MutableStateFlow(BridgeSessionState())
     val state: StateFlow<BridgeSessionState> = _state.asStateFlow()
 
+    /** Prevents overlapping CLI turns from Home Chat, Agents tab, and delegate_to_agent on one Codespace. */
+    internal val agentTurnMutex = Mutex()
+    private val _activeTurnAgent = MutableStateFlow<ChatAgent?>(null)
+    val activeTurnAgent: StateFlow<ChatAgent?> = _activeTurnAgent.asStateFlow()
+
+    internal fun setActiveTurnAgent(agent: ChatAgent?) {
+        _activeTurnAgent.value = agent
+    }
+
     init {
         AttachmentUploadHooks.codespaceUploader = { file, displayName ->
             uploadLocalFile(file, displayName)
@@ -51,6 +61,9 @@ class BridgeSessionManager(
             extractRemoteArchive(remotePath)
         }
     }
+
+    fun restClient(): me.rerere.rikkahub.data.github.CodespacesApiClient =
+        me.rerere.rikkahub.data.github.CodespacesApiClient(okHttpClient)
 
     fun api(): CodespacesApi {
         val current = settingsStore.settingsFlow.value.gitHubConfig

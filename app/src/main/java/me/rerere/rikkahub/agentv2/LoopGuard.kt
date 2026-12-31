@@ -152,14 +152,15 @@ class LoopGuard(private var limits: GuardLimits = GuardLimits()) {
     }
 
     companion object {
-        private val NEUTRAL = setOf("task_plan_update", "scratchpad_save", "scratchpad_read", "load_tool_group")
+        private val NEUTRAL = setOf("task_plan_update", "scratchpad_save", "scratchpad_read", "load_tool_group", "instinct")
         private val READS = setOf(
             "github_get_repo", "github_get_repo_tree", "github_read_file_range", "github_search_code",
             "github_list_tags", "github_list_releases", "github_list_branches", "github_list_commits", "github_get_commit_diff",
             "github_list_workflows", "github_list_workflow_runs", "github_get_workflow_run",
-            "github_get_workflow_run_logs", "github_get_pr", "fs_read_range", "fs_grep", "fs_tree",
+            "github_get_workflow_run_logs", "github_get_pr", "github_list_repos",
+            "fs_read_range", "fs_grep", "fs_tree",
             "zip_inspect", "terminal_read", "codespace_list", "device_get_screen")
-        private val EXEC = setOf("shell_exec", "github_trigger_workflow", "terminal_send", "codespace_control", "device_action")
+        private val EXEC = setOf("shell_exec", "run_terminal", "delegate_to_agent", "github_trigger_workflow", "terminal_send", "codespace_control", "device_action")
 
         private val READ_PROGRAMS = setOf("cat", "ls", "head", "tail", "grep", "rg", "find", "tree", "wc",
             "stat", "file", "pwd", "which", "echo", "sed", "awk", "nl", "less", "du", "cd")
@@ -182,6 +183,8 @@ class LoopGuard(private var limits: GuardLimits = GuardLimits()) {
 
         fun effectOf(tool: String, args: Map<String, Any?> = emptyMap()): Effect = when {
             tool == "shell_exec" && isReadOnlyCommand(args["cmd"] as? String ?: "") -> Effect.READ
+            // Polling a long job repeats the same arguments on purpose.
+            tool == "run_terminal" && args["action"] == "status" -> Effect.NEUTRAL
             tool in NEUTRAL -> Effect.NEUTRAL
             tool in READS -> Effect.READ
             tool in EXEC -> Effect.EXEC

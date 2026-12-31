@@ -349,6 +349,8 @@ fun ChatInput(
                                         onlyIcon = true,
                                     )
                                 }
+
+                                AgentPickerButton(pairedCodespace = settings.agentV2Config.pairedCodespaceName)
                             }
 
                             if (runningBackgroundTasks > 0) {

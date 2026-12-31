@@ -7,6 +7,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.agentv2.InstinctStore
 import me.rerere.rikkahub.data.ai.AgentSessionRuntime
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
@@ -71,6 +72,8 @@ private val CODESPACE_TOOLS = setOf(
     "codespace_list",
     "codespace_control",
     "shell_exec",
+    "run_terminal",
+    "delegate_to_agent",
     "fs_tree",
     "fs_read_range",
     "fs_grep",
@@ -91,12 +94,8 @@ private val DEVICE_TOOLS = setOf(
     "device_action",
 )
 
-private val WRITE_INTENT_REGEX = Regex(
-    """\b(edit|patch|fix|change|modify|update|create|delete|remove|commit|push|merge|tag|branch|refactor|write|upload|add|rename|implement|issue|comment|revert|godot|stage|pr|pull|multi)\b""",
-    RegexOption.IGNORE_CASE,
-)
-private val CI_INTENT_REGEX = Regex(
-    """\b(build|ci|workflow|actions?|apk|release|compile|gradle|lint|run_id|pipeline|test|cancel|wait|download|artifact|logs?)\b""",
+private val CODESPACE_INTENT_REGEX = Regex(
+    """\b(codespaces?|terminal|shell)\b""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -125,6 +124,7 @@ class ChatToolFactory(
     private val codespaceToolsProvider: (suspend (Settings, Uuid) -> List<Tool>)? = null,
     private val deviceToolsProvider: ((Uuid) -> List<Tool>)? = null,
     private val agentRunStore: me.rerere.rikkahub.data.agent.AgentRunStore? = null,
+    private val okHttpClient: okhttp3.OkHttpClient? = null,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -151,6 +151,7 @@ class ChatToolFactory(
             hasArchiveAttachment = hasArchiveAttachment,
             hasPairedCodespace = hasPairedCodespace,
             fromOverlayScreen = fromOverlayScreen,
+            githubAgentEnabled = githubAgentEnabled,
         )
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
@@ -165,6 +166,18 @@ class ChatToolFactory(
                 addAll(createSearchTools(settings))
             }
             addAll(localTools.getTools(assistant.localTools))
+            if (settings.gitHubConfig.accessToken.isNotBlank()) {
+                add(createListReposTool(gitHubClient, settings.gitHubConfig))
+            }
+            if (githubAgentEnabled || hasPairedCodespace || workspaceTools.isNotEmpty()) {
+                val store = InstinctStore(File(context.filesDir, "ruak/instincts.json"))
+                add(createInstinctTool(store, githubRepo?.takeIf { it.isNotBlank() }))
+            }
+            add(createExportFileTool(context))
+            okHttpClient?.let { client ->
+                add(createGenerateImageTool(context, client))
+                add(createFetchUrlTool(client))
+            }
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
             }
@@ -245,11 +258,9 @@ class ChatToolFactory(
                 )
             }
         }.distinctBy { it.name }
-        val filtered = if (runtime != null) {
-            tools.filter { isToolEnabledForGroups(it.name, activeGroups) }
-        } else {
-            tools
-        }
+        val filtered = (
+            if (runtime != null) tools.filter { isToolEnabledForGroups(it.name, activeGroups) } else tools
+            ).map { it.withAgentHooks() }
         // 过长的输出存成文件让模型用 shell 按需读取；没有 shell 时模型读不到文件，只能原样返回。
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
@@ -291,14 +302,17 @@ class ChatToolFactory(
         hasArchiveAttachment: Boolean,
         hasPairedCodespace: Boolean,
         fromOverlayScreen: Boolean,
+        githubAgentEnabled: Boolean,
     ): Set<String> {
         val groups = linkedSetOf("core", "github_read")
         runtime?.loadedGroups?.let { groups.addAll(it) }
-        if (hasPairedCodespace) groups.add("codespace")
+        // Without this, an unpaired user could never reach codespace_control to create the first Codespace.
+        if (hasPairedCodespace || CODESPACE_INTENT_REGEX.containsMatchIn(latestUserText)) groups.add("codespace")
         if (hasArchiveAttachment) groups.add("archive")
         if (fromOverlayScreen) groups.add("device")
-        if (WRITE_INTENT_REGEX.containsMatchIn(latestUserText)) groups.add("github_write")
-        if (CI_INTENT_REGEX.containsMatchIn(latestUserText)) groups.add("github_ci")
+        // With the GitHub agent on, every GitHub tool is offered: guessing intent from English words
+        // left Hindi/Hinglish requests without the write and CI tools. Approvals still apply.
+        if (githubAgentEnabled) groups.addAll(listOf("github_write", "github_ci"))
         runtime?.loadedGroups?.addAll(groups)
         return groups
     }

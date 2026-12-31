@@ -607,6 +607,15 @@ private fun RuakVoiceSetupCard(
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val okHttpClient: okhttp3.OkHttpClient = org.koin.compose.koinInject()
+    val thirdPartyStore = remember(context) { me.rerere.rikkahub.voice.TtsProviderStore.get(context) }
+    val thirdPartyProviders by thirdPartyStore.providers.collectAsStateWithLifecycle()
+    val activeThirdPartyId by thirdPartyStore.activeProviderId.collectAsStateWithLifecycle()
+    val activeThirdParty = remember(thirdPartyProviders, activeThirdPartyId) {
+        thirdPartyProviders.firstOrNull { it.id == activeThirdPartyId }
+    }
+    var showTtsProvidersSheet by remember { mutableStateOf(false) }
+
     val display = settings.displaySetting
     Column(
         modifier = Modifier
@@ -617,6 +626,17 @@ private fun RuakVoiceSetupCard(
         CardGroup(
             title = { Text("RUAK Voice (No Setup Needed)") },
         ) {
+            item(
+                onClick = { showTtsProvidersSheet = true },
+                headlineContent = { Text("Indian Hindi & Third-Party TTS Providers") },
+                supportingContent = {
+                    Text(
+                        activeThirdParty?.let {
+                            "Active: ${it.name} (${it.type.displayName} • ${it.languageCode}) — tap to manage or test"
+                        } ?: "Active: System Hindi TTS (India) — tap to add OpenAI, ElevenLabs, Azure, Sarvam AI, or Custom REST"
+                    )
+                },
+            )
             switchItem(
                 checked = display.autoPlayTTSAfterGeneration,
                 onCheckedChange = { checked ->
@@ -667,6 +687,13 @@ private fun RuakVoiceSetupCard(
                 },
             )
         }
+    }
+
+    if (showTtsProvidersSheet) {
+        TtsProvidersSheet(
+            okHttpClient = okHttpClient,
+            onDismiss = { showTtsProvidersSheet = false },
+        )
     }
 }
 

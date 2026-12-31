@@ -181,7 +181,7 @@ web_search = "disabled"
 name = "Custom OpenAI-Compatible"
 base_url = "${BASE_URL}"
 env_key = "${ENV_KEY}"
-wire_api = "chat"
+wire_api = "responses"
 TOML
     echo "[ruak-codex] Launching in custom mode (base: ${BASE_URL}, model: ${MODEL}, env_key: ${ENV_KEY})"
     exec codex "$@"
@@ -220,5 +220,11 @@ export PATH="$HOME/.local/bin:$PATH"
 exec agy "$@"
 EOF
 sudo chmod +x /usr/local/bin/ruak-agy
+
+# 4. affaan-m/ECC skills, agents and hooks for all three CLIs, plus the project verify helper.
+DEVCONTAINER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sudo install -m 0755 "$DEVCONTAINER_DIR/ruak-verify.sh" /usr/local/bin/ruak-verify || \
+  echo "[RUAK AGENT] Warning: ruak-verify install failed."
+bash "$DEVCONTAINER_DIR/ecc-setup.sh" || echo "[RUAK AGENT] Warning: ECC setup incomplete (re-run: bash .devcontainer/ecc-setup.sh)."
 
 echo "[RUAK AGENT] Setup complete. All 3 launchers ready: ruak-agy, ruak-claude, ruak-codex"

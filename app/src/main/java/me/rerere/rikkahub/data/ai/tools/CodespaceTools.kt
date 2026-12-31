@@ -15,8 +15,19 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.codespace.AgentApiConfig
 import me.rerere.rikkahub.codespace.BridgeSessionManager
+import me.rerere.rikkahub.codespace.ChatAgent
+import me.rerere.rikkahub.codespace.JobStatus
+import me.rerere.rikkahub.codespace.awaitJob
+import me.rerere.rikkahub.codespace.cancelJob
+import me.rerere.rikkahub.codespace.isJobId
+import me.rerere.rikkahub.codespace.newJobId
+import me.rerere.rikkahub.codespace.runAgentTurn
+import me.rerere.rikkahub.codespace.shellQuote
+import me.rerere.rikkahub.codespace.startJob
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.github.GitHubRepoRef
 import me.rerere.rikkahub.data.files.AttachmentStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,6 +37,35 @@ private val DANGEROUS_CMD_REGEX = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+private val TERMINAL_ACTIONS = listOf("run", "status", "stop")
+
+private val DELEGATES = mapOf(
+    "claude" to ChatAgent.CLAUDE_CODE,
+    "codex" to ChatAgent.CODEX,
+    "antigravity" to ChatAgent.ANTIGRAVITY,
+)
+
+private val ROLES = mapOf(
+    "plan" to "You are the planner. Read the code and return a short step-by-step plan with files and risks. " +
+        "Do not change files.",
+    "review" to "You are the code reviewer. Report real bugs and security problems with file and line. " +
+        "Do not change files.",
+    "implement" to "Implement the task with minimal, complete changes, then run the project's tests.",
+    "test" to "Write or run tests for the task and report the real results.",
+    "fix_build" to "Reproduce the build or CI failure, fix its root cause without weakening checks, and verify.",
+)
+
+private val READ_ONLY_ROLES = setOf("plan", "review")
+
+private fun terminalReport(jobId: String, status: JobStatus): String = buildString {
+    appendLine(if (status.done) "exit_code=${status.exitCode}" else "still running, job_id=$jobId")
+    if (status.text.isNotBlank()) appendLine(status.text)
+    if (status.stderr.isNotBlank()) appendLine("[stderr]\n${status.stderr}")
+}.trim()
+
+private val CODESPACE_ACTIONS =
+    listOf("list", "status", "machines", "create", "start", "stop", "delete", "connect")
+
 /**
  * Codespace & Archive tools matching 02_COMPLETE_TOOL_SCHEMAS.json and ruak_bridge.py routes.
  */
@@ -33,6 +73,7 @@ fun createCodespaceTools(
     settings: Settings,
     bridgeManager: BridgeSessionManager,
     attachmentStore: AttachmentStore,
+    agentApi: (ChatAgent) -> AgentApiConfig = { AgentApiConfig() },
 ): List<Tool> {
     val pairedCs = settings.agentV2Config.pairedCodespaceName
 
@@ -62,35 +103,94 @@ fun createCodespaceTools(
         ),
         Tool(
             name = "codespace_control",
-            description = "Start or stop a GitHub Codespace by name (defaults to paired codespace).",
+            description = "Manage GitHub Codespaces. action: list, status, machines, create, start, stop, delete, " +
+                "connect (start, then wait for the bridge and health-check it). " +
+                "create/machines need repo as owner/name; create also accepts branch and machine.",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
-                        put("action", buildJsonObject { put("type", "string") })
-                        put("name", buildJsonObject { put("type", "string") })
-                        put("branch", buildJsonObject { put("type", "string") })
+                        put("action", buildJsonObject {
+                            put("type", "string")
+                            put("enum", buildJsonArray {
+                                CODESPACE_ACTIONS.forEach { add(JsonPrimitive(it)) }
+                            })
+                        })
+                        listOf("name", "repo", "branch", "machine").forEach { key ->
+                            put(key, buildJsonObject { put("type", "string") })
+                        }
                     },
                     required = listOf("action"),
                 )
             },
-            needsApproval = { true },
+            needsApproval = { el ->
+                val action = (el as? JsonObject)?.csStr("action").orEmpty().trim().lowercase()
+                action !in setOf("list", "status", "machines")
+            },
             execute = { input ->
                 val obj = input.jsonObject
-                val action = obj.csStr("action").orEmpty().lowercase()
+                val action = obj.csStr("action").orEmpty().trim().lowercase()
                 val name = obj.csStr("name")?.takeIf { it.isNotBlank() } ?: pairedCs
-                if (name.isBlank()) return@Tool csText("ERROR: 'name' is required (no paired Codespace configured).")
-                when (action) {
-                    "start" -> {
-                        bridgeManager.api().start(name)
-                        csText("Starting Codespace '$name'.")
+                val repoText = obj.csStr("repo")?.takeIf { it.isNotBlank() }
+                    ?: settings.agentV2Config.pairedCodespaceRepo.ifBlank { settings.gitHubConfig.activeRepo }
+                val repo = GitHubRepoRef.parse(repoText)
+                val rest = bridgeManager.restClient()
+                val config = settings.gitHubConfig
+                val result: String = when {
+                    action !in CODESPACE_ACTIONS ->
+                        "ERROR: action must be one of ${CODESPACE_ACTIONS.joinToString()}."
+                    action == "list" -> rest.listCodespaces(config).getOrThrow()
+                        .joinToString("\n") { "${it.name} [${it.state}] ${it.repositoryFullName}@${it.branch}" }
+                        .ifBlank { "No Codespaces found." }
+                    (action == "create" || action == "machines") && repo == null ->
+                        "ERROR: 'repo' (owner/name) is required."
+                    action == "machines" -> rest.listMachines(config, repo!!.owner, repo.repo, obj.csStr("branch"))
+                        .getOrThrow()
+                        .joinToString("\n") { "${it.name}: ${it.summary}" }
+                    action == "create" -> {
+                        val created = rest.createCodespace(
+                            config = config,
+                            owner = repo!!.owner,
+                            repo = repo.repo,
+                            branch = obj.csStr("branch").orEmpty(),
+                            machine = obj.csStr("machine"),
+                            devcontainerPath = null,
+                        ).getOrThrow()
+                        "Created Codespace '${created.name}' [${created.state}]."
                     }
-                    "stop" -> {
-                        bridgeManager.api().stop(name)
-                        bridgeManager.disconnect()
-                        csText("Stopping Codespace '$name'.")
+                    name.isBlank() -> "ERROR: 'name' is required (no paired Codespace configured)."
+                    // Never delete the paired Codespace just because 'name' was left out.
+                    action == "delete" && obj.csStr("name").isNullOrBlank() ->
+                        "ERROR: 'name' must be given explicitly for delete."
+                    action == "status" -> {
+                        val info = rest.listCodespaces(config).getOrThrow().firstOrNull { it.name == name }
+                        if (info == null) "Codespace '$name' not found."
+                        else "${info.name} [${info.state}] ${info.repositoryFullName}@${info.branch} " +
+                            "(${info.machineDisplayName}); bridge connected=${bridgeManager.state.value.connected}"
                     }
-                    else -> csText("ERROR: action must be 'start' or 'stop'.")
+                    action == "start" -> {
+                        rest.startCodespace(config, name).getOrThrow()
+                        "Starting Codespace '$name'."
+                    }
+                    action == "stop" -> {
+                        rest.stopCodespace(config, name).getOrThrow()
+                        if (name == pairedCs) bridgeManager.disconnect()
+                        "Stopping Codespace '$name'."
+                    }
+                    action == "delete" -> {
+                        rest.deleteCodespace(config, name).getOrThrow()
+                        if (name == pairedCs) bridgeManager.disconnect()
+                        "Deleted Codespace '$name'."
+                    }
+                    else -> {
+                        bridgeManager.connectPaired(
+                            codespaceName = name,
+                            repoFullName = repo?.fullName,
+                            branch = obj.csStr("branch"),
+                        ).getOrThrow()
+                        "Bridge connected to '$name'."
+                    }
                 }
+                csText(result)
             },
         ),
         Tool(
@@ -128,6 +228,100 @@ fun createCodespaceTools(
                     if (stderr.isNotBlank()) appendLine("[stderr]\n$stderr")
                 }.trim()
                 csText(out)
+            },
+        ),
+        Tool(
+            name = "run_terminal",
+            description = "Run a command in the Codespace (git, gradle, npm, python, godot, curl...), including " +
+                "long builds. action run waits up to wait_s seconds and returns stdout, stderr and the exit code; " +
+                "if still running it returns a job_id: use action status with it to keep waiting, or stop.",
+            parameters = {
+                InputSchema.Obj(
+                    properties = buildJsonObject {
+                        put("action", buildJsonObject {
+                            put("type", "string")
+                            put("enum", buildJsonArray { TERMINAL_ACTIONS.forEach { add(JsonPrimitive(it)) } })
+                        })
+                        listOf("command", "cwd", "job_id").forEach { key ->
+                            put(key, buildJsonObject { put("type", "string") })
+                        }
+                        put("wait_s", buildJsonObject { put("type", "integer") })
+                    },
+                )
+            },
+            needsApproval = { el ->
+                DANGEROUS_CMD_REGEX.containsMatchIn((el as? JsonObject)?.csStr("command").orEmpty())
+            },
+            execute = { input ->
+                val obj = input.jsonObject
+                val action = obj.csStr("action")?.takeIf { it.isNotBlank() } ?: "run"
+                val waitMs = (obj.csInt("wait_s") ?: 60).coerceIn(5, 900) * 1000L
+                val given = obj.csStr("job_id").orEmpty()
+                val result: String = when {
+                    action !in TERMINAL_ACTIONS -> "ERROR: action must be one of ${TERMINAL_ACTIONS.joinToString()}."
+                    action == "run" -> {
+                        val command = obj.csStr("command").orEmpty()
+                        if (command.isBlank()) {
+                            "ERROR: 'command' is required."
+                        } else {
+                            val client = requireClient()
+                            val jobId = newJobId()
+                            val cwd = obj.csStr("cwd")?.takeIf { it.isNotBlank() }
+                            val cd = cwd?.let { "cd ${shellQuote(it)} || exit 1\n" }.orEmpty()
+                            client.startJob(jobId, "export PATH=\"\$HOME/.local/bin:\$PATH\"\n$cd$command", "")
+                            terminalReport(jobId, client.awaitJob(jobId, false, waitMs, pollMs = 1500))
+                        }
+                    }
+                    !isJobId(given) -> "ERROR: a valid 'job_id' is required."
+                    action == "stop" -> {
+                        requireClient().cancelJob(given)
+                        "Stopped job $given."
+                    }
+                    else -> terminalReport(given, requireClient().awaitJob(given, false, waitMs, pollMs = 1500))
+                }
+                csText(result)
+            },
+        ),
+        Tool(
+            name = "delegate_to_agent",
+            description = "Hand a self-contained task to a second coding agent in the Codespace (claude, codex or " +
+                "antigravity) and get its answer. role plan and review only read and edit nothing on their own; " +
+                "implement, test and fix_build may run commands. Give all needed context in 'task'.",
+            parameters = {
+                InputSchema.Obj(
+                    properties = buildJsonObject {
+                        put("agent", buildJsonObject {
+                            put("type", "string")
+                            put("enum", buildJsonArray { DELEGATES.keys.forEach { add(JsonPrimitive(it)) } })
+                        })
+                        put("role", buildJsonObject {
+                            put("type", "string")
+                            put("enum", buildJsonArray { ROLES.keys.forEach { add(JsonPrimitive(it)) } })
+                        })
+                        put("task", buildJsonObject { put("type", "string") })
+                    },
+                    required = listOf("agent", "role", "task"),
+                )
+            },
+            needsApproval = { true },
+            execute = { input ->
+                val obj = input.jsonObject
+                val agent = DELEGATES[obj.csStr("agent")]
+                val role = obj.csStr("role").orEmpty()
+                val instruction = ROLES[role]
+                val task = obj.csStr("task").orEmpty()
+                val result = if (agent == null || instruction == null || task.isBlank()) {
+                    "ERROR: need agent (${DELEGATES.keys.joinToString()}), role (${ROLES.keys.joinToString()}) and task."
+                } else {
+                    bridgeManager.runAgentTurn(
+                        agent = agent,
+                        prompt = "$instruction\n\nTask:\n$task",
+                        sessionId = null,
+                        autoRun = role !in READ_ONLY_ROLES,
+                        api = agentApi(agent),
+                    ).text
+                }
+                csText(result)
             },
         ),
         Tool(

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -23,6 +24,7 @@ import java.util.Locale
 class TranslationHandler(
     private val providerManager: ProviderManager,
     private val usageRecorder: UsageRecorder,
+    private val googleTranslate: GoogleTranslateClient,
 ) {
     fun translateText(
         settings: Settings,
@@ -30,6 +32,22 @@ class TranslationHandler(
         targetLanguage: Locale,
         onStreamUpdate: ((String) -> Unit)? = null,
     ): Flow<String> = flow {
+        // Google first; any failure falls through to the configured model.
+        val googleResult = googleTranslate.targetCode(targetLanguage)?.let { code ->
+            try {
+                googleTranslate.translate(sourceText, code)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (googleResult != null) {
+            onStreamUpdate?.invoke(googleResult)
+            emit(googleResult)
+            return@flow
+        }
+
         val model = settings.providers.findModelById(settings.translateModeId)
             ?: error("Translation model not found")
         val provider = model.findProvider(settings.providers)
@@ -44,7 +62,11 @@ class TranslationHandler(
             // Use regular translation with prompt
             val prompt = settings.translatePrompt.applyPlaceholders(
                 "source_text" to sourceText,
-                "target_lang" to targetLanguage.getDisplayName(Locale.ENGLISH),
+                "target_lang" to if (targetLanguage.toLanguageTag() == "hi-Latn") {
+                    "Hinglish (Hindi in Roman script, mixed naturally with English)"
+                } else {
+                    targetLanguage.getDisplayName(Locale.ENGLISH)
+                },
             )
 
             var messages = listOf(UIMessage.user(prompt))

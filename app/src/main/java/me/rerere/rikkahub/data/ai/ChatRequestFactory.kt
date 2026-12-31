@@ -93,6 +93,7 @@ class ChatRequestFactory(
         PromptInjectionTransformer,
         PlaceholderTransformer,
         DocumentAsPromptTransformer,
+        me.rerere.rikkahub.data.ai.transformers.ImageVisionCompressorTransformer,
         OcrTransformer,
         templateTransformer,
         WorkspaceReminderTransformer(workspaceRepository),
@@ -386,6 +387,13 @@ class ChatRequestFactory(
                 turn.tools.forEach { tool ->
                     appendLine()
                     append(tool.systemPrompt(turn.model, messages))
+                }
+                val activeSkillsPrompt = runCatching {
+                    me.rerere.rikkahub.data.skills.CustomSkillStore.getInstance(context).buildActiveSkillsPrompt()
+                }.getOrDefault("")
+                if (activeSkillsPrompt.isNotBlank()) {
+                    appendLine()
+                    append(activeSkillsPrompt)
                 }
                 if (!turn.githubRepo.isNullOrBlank()) {
                     appendLine()

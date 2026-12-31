@@ -132,6 +132,7 @@ val appModule = module {
                     settings = settings,
                     bridgeManager = get(),
                     attachmentStore = get(),
+                    agentApi = { me.rerere.rikkahub.codespace.ChatAgentStore.apiConfig(get(), it) },
                 )
             },
             deviceToolsProvider = { convId ->
@@ -141,6 +142,7 @@ val appModule = module {
                 )
             },
             agentRunStore = get(),
+            okHttpClient = get(),
         )
     }
 
@@ -191,6 +193,7 @@ val appModule = module {
             runtimeCoordinator = get(),
             agentRunStore = get(),
             wipCheckpointer = get(),
+            bridgeManager = get(),
         )
     }
 

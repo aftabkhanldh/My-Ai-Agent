@@ -509,11 +509,8 @@ private fun ChatPageContent(
                             },
                         )
                     }
-                    // RUAK V2: Quick access pills (Agent access X/6, Codespace, Live) + honest fallback banner
+                    // RUAK V2: Quick access pills (Codespace, Live) + honest fallback banner
                     val v2Context = androidx.compose.ui.platform.LocalContext.current
-                    val (accessGranted, accessTotal) = remember(previewMode, loadingJob) {
-                        me.rerere.rikkahub.permissions.accessSummary(v2Context)
-                    }
                     val liveEngine by me.rerere.rikkahub.voice.VoiceAgentProvider.activeEngine.collectAsStateWithLifecycle()
                     var hideLiveHud by remember { mutableStateOf(false) }
                     LaunchedEffect(liveEngine) { if (liveEngine == null) hideLiveHud = false }
@@ -530,17 +527,6 @@ private fun ChatPageContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
-                            onClick = { navController.navigate(Screen.PermissionsCenter) },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-                            color = v2PillColor,
-                        ) {
-                            Text(
-                                text = "Agent access $accessGranted/$accessTotal",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
                         Surface(
                             onClick = { navController.navigate(Screen.CodespacePanel) },
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(50),

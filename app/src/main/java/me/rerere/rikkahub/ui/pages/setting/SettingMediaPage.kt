@@ -188,18 +188,31 @@ private fun MediaProviderList(
     }
     var deleteTarget by remember { mutableStateOf<MediaGenerationProviderSetting?>(null) }
 
-    if (settings.mediaGenerationProviders.isEmpty()) {
-        ExtensionEmptyState(
-            message = stringResource(R.string.setting_media_page_empty),
-            icon = HugeIcons.Image02,
-        )
-    } else {
-        LazyColumn(
-            modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            state = lazyListState
-        ) {
+    val navController = LocalNavController.current
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        state = lazyListState
+    ) {
+        item(key = "media_hub_entry") {
+            CardGroup(title = { Text("Media Hub") }) {
+                item(
+                    onClick = { navController.navigate(Screen.MediaHub) },
+                    leadingContent = { CardGroupIcon(HugeIcons.Image02) },
+                    headlineContent = { Text("Open Media Hub") },
+                    supportingContent = { Text("Configure image generation providers (OpenAI, Google Imagen, Flux, OpenRouter, Custom REST) & browse generated assets") },
+                )
+            }
+        }
+        if (settings.mediaGenerationProviders.isEmpty()) {
+            item(key = "empty_media_providers") {
+                ExtensionEmptyState(
+                    message = stringResource(R.string.setting_media_page_empty),
+                    icon = HugeIcons.Image02,
+                )
+            }
+        } else {
             items(settings.mediaGenerationProviders, key = { it.id }) { provider ->
                 ReorderableItem(
                     state = reorderableState,
@@ -358,6 +371,7 @@ private fun MediaUploadS3Tab(
     val scope = rememberCoroutineScope()
     var testing by remember { mutableStateOf(false) }
 
+    val navController = LocalNavController.current
     // 输入框以本地状态为准：设置要经过存储再回流，直接绑定的话打字快了会被旧值覆盖
     var config by remember { mutableStateOf(settings.uploadS3Config) }
 
@@ -369,6 +383,15 @@ private fun MediaUploadS3Tab(
             .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        CardGroup(title = { Text("Generated Assets") }) {
+            item(
+                onClick = { navController.navigate(Screen.MediaHub) },
+                leadingContent = { CardGroupIcon(HugeIcons.Image02) },
+                headlineContent = { Text("Open Media Hub & Asset Gallery") },
+                supportingContent = { Text("Preview, save to Downloads, and share images created by generate_image") },
+            )
+        }
+
         Text(
             text = stringResource(R.string.setting_media_page_s3_desc),
             style = MaterialTheme.typography.bodySmall,

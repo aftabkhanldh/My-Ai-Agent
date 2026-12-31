@@ -677,6 +677,26 @@ class RouteActivity : ComponentActivity() {
                                 SettingMediaPage()
                             }
 
+                            entry<Screen.MediaHub> {
+                                me.rerere.rikkahub.ui.theme.RuakScaffold(
+                                    topBar = {
+                                        androidx.compose.material3.TopAppBar(
+                                            title = { androidx.compose.material3.Text("Media Hub") },
+                                            navigationIcon = { me.rerere.rikkahub.ui.components.nav.BackButton() },
+                                            colors = me.rerere.rikkahub.ui.theme.CustomColors.topBarColors,
+                                        )
+                                    },
+                                    containerColor = me.rerere.rikkahub.ui.theme.CustomColors.topBarColors.containerColor,
+                                ) { innerPadding ->
+                                    me.rerere.rikkahub.ui.pages.media.MediaHubScreen(
+                                        okHttpClient = koinInject(),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(innerPadding),
+                                    )
+                                }
+                            }
+
                             entry<Screen.SettingMediaProviderDetail> { key ->
                                 SettingMediaProviderDetailPage(id = Uuid.parse(key.providerId))
                             }
@@ -1019,6 +1039,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingMedia : Screen
+
+    @Serializable
+    data object MediaHub : Screen
 
     @Serializable
     data class SettingMediaProviderDetail(val providerId: String) : Screen

@@ -19,6 +19,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "SystemTTSProvider"
+private val LIKELY_MALE_VOICE_IDS = listOf("hi-in-x-hid", "hi-in-x-hie", "en-in-x-end", "en-in-x-ene")
 
 class SystemTTSProvider : TTSProvider<TTSProviderSetting.SystemTTS> {
     override fun generateSpeech(
@@ -26,42 +27,49 @@ class SystemTTSProvider : TTSProvider<TTSProviderSetting.SystemTTS> {
         providerSetting: TTSProviderSetting.SystemTTS,
         request: TTSRequest
     ): Flow<AudioChunk> = flow {
+        val cleanedText = SpeechTextCleaner.cleanForSpeech(request.text)
+        if (cleanedText.isBlank()) {
+            Log.i(TAG, "generateSpeech: skipping empty text after SpeechTextCleaner")
+            return@flow
+        }
         val audioData = suspendCancellableCoroutine<ByteArray> { continuation ->
             var tts: TextToSpeech? = null
             val listener = TextToSpeech.OnInitListener { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     val ttsInstance = tts ?: error("TextToSpeech instance is null")
 
-                // Prefer installed en-IN / hi-IN voice (Google voice if available), else system default.
+                // Hindi text (and by default) gets hi-IN; Latin-only text gets en-IN.
+                val wantsHindi = cleanedText.any { it in '\u0900'..'\u097F' } ||
+                    Locale.getDefault().language == "hi"
+                val primaryTag = if (wantsHindi) "hi-IN" else "en-IN"
                 val preferredVoice = runCatching {
-                    val voices = ttsInstance.voices.orEmpty()
-                    val ranked = voices.filter { voice ->
-                        val tag = voice.locale.toLanguageTag().lowercase(Locale.ROOT)
-                        tag.startsWith("en-in") || tag.startsWith("hi-in")
-                    }
-                    ranked.sortedWith(
-                        compareByDescending<android.speech.tts.Voice> {
-                            it.name.contains("google", ignoreCase = true)
-                        }.thenByDescending {
-                            it.locale.toLanguageTag().equals("en-IN", ignoreCase = true)
-                        }.thenBy {
-                            it.isNetworkConnectionRequired
+                    ttsInstance.voices.orEmpty()
+                        .filter { voice ->
+                            val tag = voice.locale.toLanguageTag()
+                            (tag.equals("hi-IN", true) || tag.equals("en-IN", true)) &&
+                                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty()
                         }
-                    ).firstOrNull()
+                        .sortedWith(
+                            compareByDescending<android.speech.tts.Voice> {
+                                it.locale.toLanguageTag().equals(primaryTag, true)
+                            }
+                                // Android exposes no gender; these Google voice ids are a best-effort male guess.
+                                .thenByDescending { voice -> LIKELY_MALE_VOICE_IDS.any { it in voice.name } }
+                                .thenBy { it.isNetworkConnectionRequired }
+                        )
+                        .firstOrNull()
                 }.getOrNull()
 
-                if (preferredVoice != null) {
-                    runCatching { ttsInstance.voice = preferredVoice }
-                    ttsInstance.setLanguage(preferredVoice.locale)
-                } else {
-                    val locale = Locale.getDefault()
-                    val langResult = ttsInstance.setLanguage(locale)
-                    if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-                        langResult == TextToSpeech.LANG_NOT_SUPPORTED
-                    ) {
-                        Log.w(TAG, "generateSpeech: Language $locale not supported")
-                    }
+                // setLanguage resets the voice, so it must come before setVoice.
+                val locale = preferredVoice?.locale ?: Locale.forLanguageTag(primaryTag)
+                val langResult = ttsInstance.setLanguage(locale)
+                if (langResult == TextToSpeech.LANG_MISSING_DATA ||
+                    langResult == TextToSpeech.LANG_NOT_SUPPORTED
+                ) {
+                    Log.w(TAG, "generateSpeech: Language $locale not supported")
+                    ttsInstance.setLanguage(Locale.getDefault())
                 }
+                preferredVoice?.let { runCatching { ttsInstance.voice = it } }
 
                 // Set speech parameters
                 ttsInstance.setSpeechRate(providerSetting.speechRate)
@@ -108,7 +116,7 @@ class SystemTTSProvider : TTSProvider<TTSProviderSetting.SystemTTS> {
                 })
 
                 val result = ttsInstance.synthesizeToFile(
-                    request.text,
+                    cleanedText,
                     null,
                     audioFile,
                     utteranceId

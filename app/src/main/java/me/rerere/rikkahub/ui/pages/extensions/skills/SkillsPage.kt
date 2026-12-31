@@ -95,6 +95,7 @@ fun SkillsPage() {
     var showImportSheet by rememberSaveable { mutableStateOf(false) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var showCustomSkillsTab by rememberSaveable { mutableStateOf(true) }
     val invalidSkillDirs by vm.invalidSkillDirs.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<SkillMetadata?>(null) }
     var invalidDeleteTarget by remember { mutableStateOf<InvalidSkillDir?>(null) }
@@ -135,23 +136,57 @@ fun SkillsPage() {
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showImportSheet = true }) {
-                Icon(HugeIcons.Add01, contentDescription = null)
+            if (!showCustomSkillsTab) {
+                FloatingActionButton(onClick = { showImportSheet = true }) {
+                    Icon(HugeIcons.Add01, contentDescription = null)
+                }
             }
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 16.dp,
-                bottom = 16.dp + 72.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                androidx.compose.material3.FilterChip(
+                    selected = showCustomSkillsTab,
+                    onClick = { showCustomSkillsTab = true },
+                    label = { Text("Custom & Built-in") },
+                )
+                androidx.compose.material3.FilterChip(
+                    selected = !showCustomSkillsTab,
+                    onClick = { showCustomSkillsTab = false },
+                    label = { Text("Assistant Skills") },
+                )
+            }
+
+            if (showCustomSkillsTab) {
+                me.rerere.rikkahub.ui.pages.skills.CustomSkillsScreen(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 12.dp,
+                        bottom = 16.dp + 72.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
             if (skills.isEmpty()) {
                 item {
                     ExtensionEmptyState(
@@ -220,6 +255,8 @@ fun SkillsPage() {
                         dirs = filteredInvalidSkillDirs,
                         onDelete = { invalidDeleteTarget = it },
                     )
+                }
+            }
                 }
             }
         }

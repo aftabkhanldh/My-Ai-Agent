@@ -45,7 +45,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.BubbleChat
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Github
-import me.rerere.hugeicons.stroke.Rocket01
+import me.rerere.hugeicons.stroke.GridView
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.rikkahub.ui.theme.LiveAnimePolicy
 import me.rerere.rikkahub.ui.theme.LocalLiveAnimeConfig
@@ -60,7 +60,7 @@ enum class RuakTab(
 ) {
     CHAT("Chat", HugeIcons.BubbleChat),
     GITHUB("GitHub", HugeIcons.Github),
-    ANTIGRAVITY("Antigravity", HugeIcons.Rocket01),
+    ANTIGRAVITY("Deck", HugeIcons.GridView),
     AGENTS("Agents", HugeIcons.ComputerTerminal01),
     SETTINGS("Settings", HugeIcons.Settings03),
 }

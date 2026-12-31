@@ -49,6 +49,6 @@ class GitHubV3Test {
     @Test
     fun ruakBottomBarIncludesFiveTabsWithAntigravity() {
         val labels = RuakTab.entries.map { it.label }
-        assertEquals(listOf("Chat", "GitHub", "Antigravity", "Agents", "Settings"), labels)
+        assertEquals(listOf("Chat", "GitHub", "Deck", "Agents", "Settings"), labels)
     }
 }

@@ -1,14 +1,12 @@
 package me.rerere.rikkahub.ui.pages.agents
 
-import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +18,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,21 +42,23 @@ import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import me.rerere.rikkahub.ui.theme.RuakScaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,19 +73,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.Alert01
+import me.rerere.hugeicons.stroke.ArrowUp02
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.CloudServer
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.ComputerTerminal01
@@ -87,9 +99,16 @@ import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Login03
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Refresh01
+import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Stop
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.codespace.AgentWorkspaceAttachment
+import me.rerere.rikkahub.codespace.AgentWorkspaceMessage
+import me.rerere.rikkahub.codespace.AgentWorkspaceStore
+import me.rerere.rikkahub.codespace.BridgeSessionManager
+import me.rerere.rikkahub.codespace.ChatAgent
+import me.rerere.rikkahub.codespace.agentSignedIn
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.github.CodespaceInfo
 import me.rerere.rikkahub.data.github.CodespaceMachine
@@ -97,14 +116,14 @@ import me.rerere.rikkahub.data.github.CodespacesApiClient
 import me.rerere.rikkahub.data.github.GitHubApiClient
 import me.rerere.rikkahub.data.github.GitHubConfig
 import me.rerere.rikkahub.data.github.GitHubRepo
+import me.rerere.rikkahub.data.github.GitHubRepoRef
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.pages.github.GitHubCodespaceQuickSheet
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.RuakScaffold
 import me.rerere.rikkahub.utils.openUrl
-import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.writeClipboardText
 import me.rerere.ui.toast.ToastType
 import org.koin.compose.koinInject
@@ -113,26 +132,11 @@ private enum class AgentSection(
     val title: String,
     val cliName: String,
     val icon: ImageVector,
+    val chatAgent: ChatAgent,
 ) {
-    ANTIGRAVITY("Antigravity", "agy", HugeIcons.Sparkles),
-    CLAUDE("Claude Code", "claude", HugeIcons.Code),
-    CODEX("Codex", "codex", HugeIcons.AiMagic),
-}
-
-private enum class AgentProviderMode(val label: String) {
-    CUSTOM("Custom API (Default)"),
-    BEDROCK("AWS Bedrock"),
-}
-
-private enum class ClaudePreset(val label: String, val baseUrl: String, val model: String, val secretName: String) {
-    XKIRO("xKiro", "https://api.xkiro.com", "qwen/qwen3.8-max:free", "XKIRO_API_KEY"),
-    CUSTOM("Custom", "", "", "CUSTOM_ANTHROPIC_API_KEY"),
-}
-
-private enum class CodexPreset(val label: String, val baseUrl: String, val model: String, val envKey: String) {
-    XKIRO("xKiro", "https://api.xkiro.com/v1", "qwen/qwen3.8-max:free", "XKIRO_API_KEY"),
-    FREEMODEL("FreeModel", "https://api.freemodel.dev/v1", "GPT-6.2 Astra", "CUSTOM_OPENAI_API_KEY"),
-    CUSTOM("Custom", "", "", "CUSTOM_OPENAI_API_KEY"),
+    ANTIGRAVITY("Antigravity", "agy", HugeIcons.Sparkles, ChatAgent.ANTIGRAVITY),
+    CLAUDE("Claude Code", "claude", HugeIcons.Code, ChatAgent.CLAUDE_CODE),
+    CODEX("Codex", "codex", HugeIcons.AiMagic, ChatAgent.CODEX),
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -144,24 +148,45 @@ fun AgentsPage() {
     val settingsStore: SettingsStore = koinInject()
     val gitHubClient: GitHubApiClient = koinInject()
     val codespacesClient: CodespacesApiClient = koinInject()
-    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
-    val config = settings.gitHubConfig
-    val activeRepo = config.activeRepo.takeIf { it.isNotBlank() }
-    val activeBranch = config.activeBranch.takeIf { it.isNotBlank() } ?: config.activeBaseBranch.ifBlank { "main" }
-    val scope = rememberCoroutineScope()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val bridgeManager: BridgeSessionManager = koinInject()
 
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val bridgeState by bridgeManager.state.collectAsStateWithLifecycle()
+    val activeTurnAgent by bridgeManager.activeTurnAgent.collectAsStateWithLifecycle()
+    val config = settings.gitHubConfig
+    val pairedCodespace = settings.agentV2Config.pairedCodespaceName
+    val connected = bridgeState.connected || pairedCodespace.isNotBlank()
+
+    val scope = rememberCoroutineScope()
     var selectedSection by rememberSaveable { mutableStateOf(AgentSection.ANTIGRAVITY) }
+    val activeAgent = selectedSection.chatAgent
+    val workspaceState by remember(activeAgent) {
+        AgentWorkspaceStore.state(context, activeAgent)
+    }.collectAsStateWithLifecycle()
+
+    var signedIn by remember(activeAgent) { mutableStateOf<Boolean?>(null) }
+    var promptText by rememberSaveable(activeAgent.name) { mutableStateOf("") }
+    var pendingAttachments by remember { mutableStateOf<List<AgentWorkspaceAttachment>>(emptyList()) }
+    var showAgentSheet by rememberSaveable { mutableStateOf(false) }
+    var showCodespacesSheet by rememberSaveable { mutableStateOf(false) }
+    var headerExpanded by rememberSaveable { mutableStateOf(false) }
+
     var codespaces by remember { mutableStateOf<List<CodespaceInfo>>(emptyList()) }
     var loadingCodespaces by remember { mutableStateOf(false) }
     var actionBusyName by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
-    var showQuickCodespaceSheet by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<CodespaceInfo?>(null) }
-    var showSshExplanation by rememberSaveable { mutableStateOf(false) }
-    var agyOAuthUrl by rememberSaveable { mutableStateOf("") }
+
+    val attachLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val described = uris.map { uri -> AgentWorkspaceStore.describeUri(context, uri) }
+            pendingAttachments = (pendingAttachments + described).distinctBy { it.uri }
+        }
+    }
 
     fun refreshCodespaces() {
         if (!config.isConnected) return
@@ -175,28 +200,440 @@ fun AgentsPage() {
         }
     }
 
-    LaunchedEffect(config.isConnected, config.accessToken) {
-        if (config.isConnected) {
-            refreshCodespaces()
+    LaunchedEffect(connected, activeAgent) {
+        if (connected) {
+            signedIn = try {
+                bridgeManager.agentSignedIn(activeAgent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
         } else {
+            signedIn = null
+        }
+    }
+
+    LaunchedEffect(showCodespacesSheet, config.isConnected, config.accessToken) {
+        if (showCodespacesSheet && config.isConnected) {
+            refreshCodespaces()
+        } else if (!config.isConnected) {
             codespaces = emptyList()
             errorMessage = null
         }
     }
 
-    LaunchedEffect(codespaces, config.isConnected) {
-        if (config.isConnected && codespaces.any { it.isTransitioning }) {
+    LaunchedEffect(codespaces, config.isConnected, showCodespacesSheet) {
+        if (showCodespacesSheet && config.isConnected && codespaces.any { it.isTransitioning }) {
             delay(5000L)
             codespacesClient.listCodespaces(config)
                 .onSuccess { list -> codespaces = list }
         }
     }
 
+    val listState = rememberLazyListState()
+    LaunchedEffect(activeAgent, workspaceState.messages.size, workspaceState.messages.lastOrNull()?.steps?.size) {
+        if (workspaceState.messages.isNotEmpty()) {
+            listState.animateScrollToItem(workspaceState.messages.lastIndex)
+        }
+    }
+
     RuakScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Agents") },
+            TopAppBar(
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Agents", style = MaterialTheme.typography.titleLargeEmphasized)
+                        StatusPill(
+                            connected = connected,
+                            label = when {
+                                bridgeState.connected -> bridgeState.codespaceName.ifBlank { "Online" }
+                                pairedCodespace.isNotBlank() -> pairedCodespace
+                                else -> "Offline"
+                            },
+                            onClick = { showCodespacesSheet = true },
+                        )
+                    }
+                },
                 actions = {
+                    IconButton(onClick = { showCodespacesSheet = true }) {
+                        Icon(HugeIcons.CloudServer, contentDescription = "Codespaces & SSH")
+                    }
+                    IconButton(onClick = { showAgentSheet = true }) {
+                        Icon(HugeIcons.Settings03, contentDescription = "Agent Sign-in & API")
+                    }
+                },
+                colors = CustomColors.topBarColors,
+            )
+        },
+        containerColor = CustomColors.topBarColors.containerColor,
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding(),
+        ) {
+            // Segmented Agent Switcher
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                AgentSectionTabs(
+                    selected = selectedSection,
+                    onSelect = { selectedSection = it },
+                )
+            }
+
+            // Compact collapsible header strip: Connection, Sign-in, API presets, Auto-run, New Session
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AssistChip(
+                            onClick = { headerExpanded = !headerExpanded },
+                            label = {
+                                val authText = when (signedIn) {
+                                    true -> "Signed in"
+                                    false -> "Sign in"
+                                    null -> if (connected) "Auth" else "Connect"
+                                }
+                                Text(authText, maxLines = 1)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (connected) HugeIcons.Key01 else HugeIcons.Login03,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = when {
+                                        !connected -> MaterialTheme.colorScheme.error
+                                        signedIn == true -> MaterialTheme.colorScheme.primary
+                                        signedIn == false -> MaterialTheme.colorScheme.tertiary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = workspaceState.autoRun,
+                            onClick = {
+                                AgentWorkspaceStore.setAutoRun(context, activeAgent, !workspaceState.autoRun)
+                            },
+                            label = { Text("Auto-run", maxLines = 1) },
+                        )
+                        AssistChip(
+                            onClick = {
+                                AgentWorkspaceStore.newSession(context, activeAgent)
+                                pendingAttachments = emptyList()
+                                toaster.show("Started new ${activeAgent.label} session", type = ToastType.Info)
+                            },
+                            label = { Text("New Session", maxLines = 1) },
+                            leadingIcon = {
+                                Icon(HugeIcons.Refresh01, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                        )
+                    }
+
+                    AnimatedVisibility(visible = headerExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (connected) {
+                                        "CLI: ${selectedSection.cliName} · ${bridgeState.branch.ifBlank { "default branch" }}"
+                                    } else {
+                                        "Codespace not connected"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TextButton(onClick = { showAgentSheet = true }) {
+                                    Text("Sign in & API")
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { showCodespacesSheet = true },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Codespaces", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { navController.navigate(Screen.Workspaces) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(HugeIcons.ComputerTerminal01, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("SSH Term", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Busy banner when Home Chat or another agent holds the Codespace turn mutex
+            val busyElsewhere = activeTurnAgent != null && activeTurnAgent != activeAgent
+            if (busyElsewhere) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = "${activeTurnAgent?.label ?: "Agent"} is running a turn on this Codespace",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // Scrollable Native CLI Chat Workspace
+            if (workspaceState.messages.isEmpty()) {
+                AgentEmptyWorkspace(
+                    section = selectedSection,
+                    connected = connected,
+                    signedIn = signedIn,
+                    codespaceLabel = bridgeState.codespaceName.ifBlank { pairedCodespace },
+                    onOpenSignIn = { showAgentSheet = true },
+                    onOpenCodespaces = {
+                        if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
+                        else showCodespacesSheet = true
+                    },
+                    onOpenSsh = { navController.navigate(Screen.Workspaces) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(workspaceState.messages, key = { it.id }) { msg ->
+                        AgentMessageItem(
+                            message = msg,
+                            agentLabel = activeAgent.label,
+                            onCopy = {
+                                context.writeClipboardText(msg.text)
+                                toaster.show("Copied", type = ToastType.Success)
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Pending attachment chips
+            if (pendingAttachments.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    pendingAttachments.forEach { att ->
+                        InputChip(
+                            selected = true,
+                            onClick = { pendingAttachments = pendingAttachments.filterNot { it.id == att.id } },
+                            label = {
+                                Text(
+                                    text = att.displayName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 160.dp),
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(HugeIcons.Cancel01, contentDescription = "Remove", modifier = Modifier.size(14.dp))
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Bottom Composer Bar
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { attachLauncher.launch(arrayOf("*/*")) },
+                        enabled = !workspaceState.isRunning,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(HugeIcons.Add01, contentDescription = "Attach file")
+                    }
+
+                    OutlinedTextField(
+                        value = promptText,
+                        onValueChange = { promptText = it },
+                        placeholder = {
+                            Text(
+                                text = "Ask ${activeAgent.label} (${selectedSection.cliName})…",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        maxLines = 5,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    if (workspaceState.isRunning) {
+                        FilledIconButton(
+                            onClick = { AgentWorkspaceStore.stop(context, activeAgent) },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(HugeIcons.Stop, contentDescription = "Stop")
+                        }
+                    } else {
+                        val canSend = (promptText.isNotBlank() || pendingAttachments.isNotEmpty()) && !busyElsewhere
+                        FilledIconButton(
+                            onClick = {
+                                if (!connected) {
+                                    toaster.show("Connect a Codespace first", type = ToastType.Info)
+                                    showCodespacesSheet = true
+                                    return@FilledIconButton
+                                }
+                                val toSend = promptText
+                                val files = pendingAttachments
+                                promptText = ""
+                                pendingAttachments = emptyList()
+                                AgentWorkspaceStore.sendPrompt(
+                                    context = context,
+                                    agent = activeAgent,
+                                    bridgeManager = bridgeManager,
+                                    prompt = toSend,
+                                    attachments = files,
+                                )
+                            },
+                            enabled = canSend,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(HugeIcons.ArrowUp02, contentDescription = "Send")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Agent Connection / Sign-in / Third-party API Sheet
+    if (showAgentSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAgentSheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "${activeAgent.label} Setup & API",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+                AgentConnectPanel(
+                    agent = activeAgent,
+                    pairedCodespace = pairedCodespace,
+                    onConnectCodespace = {
+                        showAgentSheet = false
+                        if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
+                        else navController.navigate(Screen.CodespacePanel)
+                    },
+                    onOpenChat = {
+                        showAgentSheet = false
+                        navController.popBackStack()
+                    },
+                )
+            }
+        }
+    }
+
+    // Codespaces & SSH Terminal Management Sheet
+    if (showCodespacesSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCodespacesSheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Codespaces & SSH",
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        modifier = Modifier.weight(1f),
+                    )
                     if (config.isConnected) {
                         IconButton(onClick = { showCreateSheet = true }) {
                             Icon(HugeIcons.Add01, contentDescription = "Create Codespace")
@@ -205,148 +642,8 @@ fun AgentsPage() {
                             Icon(HugeIcons.Refresh01, contentDescription = "Refresh Codespaces")
                         }
                     }
-                },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
-            )
-        },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor,
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item("open_in_codespace_banner") {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            HugeIcons.CloudServer,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "All 3 Agents Pre-Installed",
-                                style = MaterialTheme.typography.titleSmallEmphasized,
-                            )
-                            Text(
-                                text = if (activeRepo != null) {
-                                    "Active repo: $activeRepo ($activeBranch)"
-                                } else {
-                                    "ruak-agy · ruak-claude · ruak-codex ready in devcontainer"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                if (!config.isConnected) {
-                                    navController.navigate(Screen.SettingGitHub)
-                                } else if (activeRepo != null) {
-                                    showQuickCodespaceSheet = true
-                                } else {
-                                    showCreateSheet = true
-                                }
-                            },
-                        ) {
-                            Text(if (!config.isConnected) "Sign In" else "Open Codespace")
-                        }
-                    }
                 }
-            }
 
-            item("agent_tabs") {
-                AgentSectionTabs(
-                    selected = selectedSection,
-                    onSelect = { selectedSection = it },
-                )
-            }
-
-            item("agent_detail") {
-                val enterEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-                val exitEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-                AnimatedContent(
-                    targetState = selectedSection,
-                    transitionSpec = {
-                        val forward = targetState.ordinal >= initialState.ordinal
-                        val offset = if (forward) 1 else -1
-                        (fadeIn(enterEffects) +
-                            slideInHorizontally { it / 6 * offset }) togetherWith
-                            (fadeOut(exitEffects) +
-                                slideOutHorizontally { -it / 6 * offset })
-                    },
-                    label = "agent_section_content",
-                ) { section ->
-                    when (section) {
-                        AgentSection.ANTIGRAVITY -> AntigravitySectionCard(
-                            oauthUrl = agyOAuthUrl,
-                            onOAuthUrlChange = { agyOAuthUrl = it },
-                            onOpenOAuthUrl = { rawUrl ->
-                                val trimmed = rawUrl.trim()
-                                val validHttps = trimmed.startsWith("https://", ignoreCase = true)
-                                if (!validHttps) {
-                                    toaster.show("Paste the full https:// sign-in URL printed by agy", type = ToastType.Error)
-                                } else {
-                                    context.openUrl(trimmed)
-                                }
-                            },
-                            onOpenCodespace = {
-                                if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
-                                else if (activeRepo != null) showQuickCodespaceSheet = true
-                                else showCreateSheet = true
-                            },
-                            onCopy = { label, text ->
-                                context.writeClipboardText(text)
-                                toaster.show("Copied $label", type = ToastType.Success)
-                            },
-                        )
-
-                        AgentSection.CLAUDE -> ClaudeSectionCard(
-                            onOpenSecretsPage = { context.openUrl("https://github.com/settings/codespaces") },
-                            onOpenCodespace = {
-                                if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
-                                else if (activeRepo != null) showQuickCodespaceSheet = true
-                                else showCreateSheet = true
-                            },
-                            onCopy = { label, text ->
-                                context.writeClipboardText(text)
-                                toaster.show("Copied $label", type = ToastType.Success)
-                            },
-                        )
-
-                        AgentSection.CODEX -> CodexSectionCard(
-                            onOpenSecretsPage = { context.openUrl("https://github.com/settings/codespaces") },
-                            onOpenCodespace = {
-                                if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
-                                else if (activeRepo != null) showQuickCodespaceSheet = true
-                                else showCreateSheet = true
-                            },
-                            onCopy = { label, text ->
-                                context.writeClipboardText(text)
-                                toaster.show("Copied $label", type = ToastType.Success)
-                            },
-                        )
-                    }
-                }
-            }
-
-            item("codespaces_section") {
                 CardGroup(title = { Text("GitHub Codespaces (Cloud VM)") }) {
                     if (!config.isConnected) {
                         formItem {
@@ -356,13 +653,11 @@ fun AgentsPage() {
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Text(
-                                    text = "Required scopes: repo, codespace, workflow, read:user (automatic with OAuth Device Flow).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                                 Button(
-                                    onClick = { navController.navigate(Screen.SettingGitHub) },
+                                    onClick = {
+                                        showCodespacesSheet = false
+                                        navController.navigate(Screen.SettingGitHub)
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Icon(HugeIcons.Login03, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
@@ -391,7 +686,6 @@ fun AgentsPage() {
                                 }
                             }
                         }
-
                         if (loadingCodespaces && codespaces.isEmpty()) {
                             formItem {
                                 Row(
@@ -471,24 +765,34 @@ fun AgentsPage() {
                                 }
                             }
                             formItem {
-                                OutlinedButton(
-                                    onClick = { showCreateSheet = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                                    Text("Create Another Codespace")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { showCreateSheet = true },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("New VM")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            showCodespacesSheet = false
+                                            navController.navigate(Screen.CodespacePanel)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Native Panel")
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            item("terminal_access") {
                 CardGroup(title = { Text("Terminal Access & Own SSH Server") }) {
                     item(
-                        onClick = { navController.navigate(Screen.Workspaces) },
+                        onClick = {
+                            showCodespacesSheet = false
+                            navController.navigate(Screen.Workspaces)
+                        },
                         leadingContent = {
                             CardGroupIcon(
                                 HugeIcons.ComputerTerminal01,
@@ -499,38 +803,9 @@ fun AgentsPage() {
                         headlineContent = { Text("Open Native SSH Terminal") },
                         supportingContent = { Text("Connect to your own SSH server using the built-in dark terminal UI (works on 32-bit)") },
                     )
-                    item(
-                        onClick = { showSshExplanation = !showSshExplanation },
-                        leadingContent = { CardGroupIcon(HugeIcons.CloudServer) },
-                        headlineContent = { Text("Why no plain SSH to Codespaces?") },
-                        supportingContent = {
-                            Text(
-                                if (showSshExplanation) {
-                                    "GitHub Codespaces has no raw TCP port 22 exposed to the internet; `gh codespace ssh` uses GitHub's encrypted Dev Tunnels WebSocket relay. On Android, keep ports PRIVATE and open Codespaces Web or the private ttyd port (7681) in Chrome Custom Tab (your GitHub session authenticates it), or connect your own SSH server above."
-                                } else {
-                                    "Tap to see official GitHub Docs details & private port security model"
-                                }
-                            )
-                        },
-                    )
                 }
             }
         }
-    }
-
-    if (showQuickCodespaceSheet && activeRepo != null) {
-        GitHubCodespaceQuickSheet(
-            repoFullName = activeRepo,
-            branch = activeBranch,
-            gitHubConfig = config,
-            gitHubClient = gitHubClient,
-            codespacesClient = codespacesClient,
-            onOpenGitHubSettings = {
-                showQuickCodespaceSheet = false
-                navController.navigate(Screen.SettingGitHub)
-            },
-            onDismiss = { showQuickCodespaceSheet = false },
-        )
     }
 
     if (showCreateSheet) {
@@ -540,6 +815,7 @@ fun AgentsPage() {
             codespacesClient = codespacesClient,
             onCreated = { created ->
                 showCreateSheet = false
+                showCodespacesSheet = false
                 codespaces = listOf(created) + codespaces.filterNot { it.name == created.name }
                 navController.navigate(Screen.CodespacePanel)
                 toaster.show("Codespace created (${created.state}). Opening native panel…", type = ToastType.Success)
@@ -577,6 +853,278 @@ fun AgentsPage() {
                 TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
             },
         )
+    }
+}
+
+@Composable
+private fun StatusPill(
+    connected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val dotColor = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    Surface(
+        color = dotColor.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(50),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = dotColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 110.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgentEmptyWorkspace(
+    section: AgentSection,
+    connected: Boolean,
+    signedIn: Boolean?,
+    codespaceLabel: String,
+    onOpenSignIn: () -> Unit,
+    onOpenCodespaces: () -> Unit,
+    onOpenSsh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.padding(20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = section.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = section.title,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                )
+                Text(
+                    text = when {
+                        !connected -> "Connect a GitHub Codespace to run ${section.cliName} directly in this native CLI workspace."
+                        signedIn == false -> "Sign in to ${section.title} or configure a Third-party API to start."
+                        else -> "Native CLI workspace ready on ${codespaceLabel.ifBlank { "Codespace" }}. Send a prompt or attach files below."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (!connected) {
+                        Button(onClick = onOpenCodespaces) {
+                            Text("Connect Codespace")
+                        }
+                        OutlinedButton(onClick = onOpenSsh) {
+                            Text("SSH")
+                        }
+                    } else {
+                        FilledTonalButton(onClick = onOpenSignIn) {
+                            Icon(HugeIcons.Key01, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (signedIn == true) "Account & API" else "Sign in / API")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentMessageItem(
+    message: AgentWorkspaceMessage,
+    agentLabel: String,
+    onCopy: () -> Unit,
+) {
+    val isUser = message.isUser
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            color = when {
+                isUser -> MaterialTheme.colorScheme.primaryContainer
+                message.isError -> MaterialTheme.colorScheme.errorContainer
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            contentColor = when {
+                isUser -> MaterialTheme.colorScheme.onPrimaryContainer
+                message.isError -> MaterialTheme.colorScheme.onErrorContainer
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+            shape = RoundedCornerShape(
+                topStart = if (isUser) 20.dp else 6.dp,
+                topEnd = if (isUser) 6.dp else 20.dp,
+                bottomStart = 20.dp,
+                bottomEnd = 20.dp,
+            ),
+            modifier = Modifier.widthIn(max = 330.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!isUser) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (message.isRunning) {
+                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                            }
+                            Text(
+                                text = if (message.isRunning) "$agentLabel running…" else agentLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                        if (!message.isRunning && message.text.isNotBlank()) {
+                            IconButton(onClick = onCopy, modifier = Modifier.size(24.dp)) {
+                                Icon(
+                                    imageVector = HugeIcons.Copy01,
+                                    contentDescription = "Copy",
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (message.attachments.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        message.attachments.forEach { file ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Text(
+                                    text = file,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (message.steps.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        message.steps.forEach { step ->
+                            CliToolStepCard(step)
+                        }
+                    }
+                }
+
+                if (message.text.isNotBlank()) {
+                    SelectionContainer {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                } else if (message.isRunning && message.steps.isEmpty()) {
+                    Text(
+                        text = "Waiting for output…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CliToolStepCard(rawStep: String) {
+    val trimmed = rawStep.trim()
+    val (badge, content, badgeColor) = when {
+        trimmed.startsWith("$ ") -> Triple("CMD", trimmed.removePrefix("$ "), MaterialTheme.colorScheme.primary)
+        trimmed.startsWith("edit ", ignoreCase = true) -> Triple("EDIT", trimmed.substring(5), MaterialTheme.colorScheme.tertiary)
+        trimmed.startsWith("search ", ignoreCase = true) -> Triple("SEARCH", trimmed.substring(7), MaterialTheme.colorScheme.secondary)
+        else -> Triple("TOOL", trimmed, MaterialTheme.colorScheme.outline)
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(
+                color = badgeColor.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(6.dp),
+            ) {
+                Text(
+                    text = badge,
+                    color = badgeColor,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = content,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -630,380 +1178,6 @@ private fun AgentSectionTabs(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ProviderModeToggleRow(
-    selected: AgentProviderMode,
-    onSelect: (AgentProviderMode) -> Unit,
-) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        AgentProviderMode.entries.forEach { mode ->
-            FilterChip(
-                selected = selected == mode,
-                onClick = { onSelect(mode) },
-                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun AntigravitySectionCard(
-    oauthUrl: String,
-    onOAuthUrlChange: (String) -> Unit,
-    onOpenOAuthUrl: (String) -> Unit,
-    onOpenCodespace: () -> Unit,
-    onCopy: (label: String, text: String) -> Unit,
-) {
-    CardGroup(title = { Text("Google Antigravity CLI (ruak-agy)") }) {
-        formItem {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Pre-installed by default in `.devcontainer`. Start `ruak-agy` in your Codespace terminal, paste the printed Google sign-in URL below to open in Chrome Custom Tab, then paste the returned code back.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = oauthUrl,
-                    onValueChange = onOAuthUrlChange,
-                    label = { Text("Antigravity Sign-In URL") },
-                    placeholder = { Text("https://accounts.google.com/...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = { onOpenOAuthUrl(oauthUrl) },
-                        enabled = oauthUrl.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(HugeIcons.Login03, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Open Sign-In")
-                    }
-                    FilledTonalButton(onClick = onOpenCodespace) {
-                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Codespace")
-                    }
-                }
-                CommandSnippetRow(
-                    label = "Launch command (pre-installed)",
-                    command = "ruak-agy",
-                    onCopy = onCopy,
-                )
-                CommandSnippetRow(
-                    label = "Sign out",
-                    command = "agy logout",
-                    onCopy = onCopy,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ClaudeSectionCard(
-    onOpenSecretsPage: () -> Unit,
-    onOpenCodespace: () -> Unit,
-    onCopy: (label: String, text: String) -> Unit,
-) {
-    var mode by rememberSaveable { mutableStateOf(AgentProviderMode.CUSTOM) }
-    var preset by rememberSaveable { mutableStateOf(ClaudePreset.XKIRO) }
-    var customBaseUrl by rememberSaveable { mutableStateOf(ClaudePreset.XKIRO.baseUrl) }
-    var customModel by rememberSaveable { mutableStateOf(ClaudePreset.XKIRO.model) }
-
-    val secretsText = when (mode) {
-        AgentProviderMode.CUSTOM -> {
-            val base = if (preset == ClaudePreset.XKIRO) ClaudePreset.XKIRO.baseUrl else customBaseUrl.ifBlank { "https://your-gateway.example" }
-            val model = if (preset == ClaudePreset.XKIRO) ClaudePreset.XKIRO.model else customModel.ifBlank { "your-model-id" }
-            buildString {
-                appendLine("${preset.secretName}=<your-api-key>")
-                appendLine("CUSTOM_ANTHROPIC_BASE_URL=$base")
-                append("CUSTOM_CLAUDE_MODEL=$model")
-            }
-        }
-        AgentProviderMode.BEDROCK -> """
-            AWS_BEARER_TOKEN_BEDROCK=<key>
-            AWS_REGION=us-east-1
-            # Optional:
-            ANTHROPIC_MODEL=us.anthropic.claude-sonnet-4-6
-        """.trimIndent()
-    }
-    val launchCmd = if (mode == AgentProviderMode.CUSTOM) "ruak-claude --custom" else "ruak-claude --bedrock"
-
-    CardGroup(title = { Text("Claude Code (ruak-claude)") }) {
-        formItem {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProviderModeToggleRow(selected = mode, onSelect = { mode = it })
-
-                if (mode == AgentProviderMode.CUSTOM) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        ClaudePreset.entries.forEach { p ->
-                            FilterChip(
-                                selected = preset == p,
-                                onClick = {
-                                    preset = p
-                                    if (p != ClaudePreset.CUSTOM) {
-                                        customBaseUrl = p.baseUrl
-                                        customModel = p.model
-                                    }
-                                },
-                                label = { Text(p.label, style = MaterialTheme.typography.labelSmall) },
-                            )
-                        }
-                    }
-                    if (preset == ClaudePreset.CUSTOM) {
-                        OutlinedTextField(
-                            value = customBaseUrl,
-                            onValueChange = { customBaseUrl = it },
-                            label = { Text("Anthropic Base URL") },
-                            placeholder = { Text("https://api.xkiro.com") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = customModel,
-                            onValueChange = { customModel = it },
-                            label = { Text("Model ID") },
-                            placeholder = { Text("qwen/qwen3.8-max:free") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Text(
-                        text = "`ruak-claude --custom` unsets Bedrock variables, exports ANTHROPIC_BASE_URL / AUTH_TOKEN / API_KEY / MODEL from Codespaces Secrets, and starts `claude`.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Text(
-                        text = "Uses your Amazon Bedrock API key stored ONLY in GitHub Codespaces Secrets (never in this app, repo, or logs).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                CommandSnippetRow(
-                    label = "Required Codespaces Secrets",
-                    command = secretsText,
-                    onCopy = onCopy,
-                )
-                CommandSnippetRow(
-                    label = "Launch command (auto-detects or force flag)",
-                    command = launchCmd,
-                    onCopy = onCopy,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onOpenSecretsPage,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(HugeIcons.Key01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Codespaces Secrets")
-                    }
-                    FilledTonalButton(onClick = onOpenCodespace) {
-                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Codespace")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CodexSectionCard(
-    onOpenSecretsPage: () -> Unit,
-    onOpenCodespace: () -> Unit,
-    onCopy: (label: String, text: String) -> Unit,
-) {
-    var mode by rememberSaveable { mutableStateOf(AgentProviderMode.CUSTOM) }
-    var preset by rememberSaveable { mutableStateOf(CodexPreset.XKIRO) }
-    var customBaseUrl by rememberSaveable { mutableStateOf(CodexPreset.XKIRO.baseUrl) }
-    var customModel by rememberSaveable { mutableStateOf(CodexPreset.XKIRO.model) }
-
-    val effectiveBase = when (preset) {
-        CodexPreset.CUSTOM -> customBaseUrl.trim().ifBlank { "https://your-gateway.example/v1" }
-        else -> customBaseUrl.trim().ifBlank { preset.baseUrl }
-    }
-    val effectiveModel = when (preset) {
-        CodexPreset.CUSTOM -> customModel.trim().ifBlank { "your-model-id" }
-        else -> customModel.trim().ifBlank { preset.model }
-    }
-
-    val configSnippet = when (mode) {
-        AgentProviderMode.CUSTOM -> """
-            model_provider = "custom"
-            model = "$effectiveModel"
-            web_search = "disabled"
-
-            [model_providers.custom]
-            name = "${preset.label}"
-            base_url = "$effectiveBase"
-            env_key = "${preset.envKey}"
-            wire_api = "chat"
-        """.trimIndent()
-        AgentProviderMode.BEDROCK -> """
-            model_provider = "amazon-bedrock-runtime"
-            model = "global.openai.gpt-6-sol"
-            web_search = "disabled"
-        """.trimIndent()
-    }
-    val secretsSnippet = when (mode) {
-        AgentProviderMode.CUSTOM -> buildString {
-            appendLine("${preset.envKey}=<your-api-key>")
-            appendLine("CUSTOM_OPENAI_BASE_URL=$effectiveBase")
-            append("CUSTOM_CODEX_MODEL=$effectiveModel")
-        }
-        AgentProviderMode.BEDROCK -> """
-            AWS_BEARER_TOKEN_BEDROCK=<key>
-            AWS_REGION=us-east-1
-        """.trimIndent()
-    }
-    val launchCmd = if (mode == AgentProviderMode.CUSTOM) "ruak-codex --custom" else "ruak-codex --bedrock"
-
-    CardGroup(title = { Text("Codex CLI (ruak-codex)") }) {
-        formItem {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProviderModeToggleRow(selected = mode, onSelect = { mode = it })
-
-                if (mode == AgentProviderMode.CUSTOM) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        CodexPreset.entries.forEach { p ->
-                            FilterChip(
-                                selected = preset == p,
-                                onClick = {
-                                    preset = p
-                                    if (p != CodexPreset.CUSTOM) {
-                                        customBaseUrl = p.baseUrl
-                                        customModel = p.model
-                                    }
-                                },
-                                label = { Text(p.label, style = MaterialTheme.typography.labelSmall) },
-                            )
-                        }
-                    }
-                    if (preset == CodexPreset.FREEMODEL || preset == CodexPreset.CUSTOM) {
-                        OutlinedTextField(
-                            value = customBaseUrl,
-                            onValueChange = { customBaseUrl = it },
-                            label = { Text("OpenAI-Compatible Base URL") },
-                            placeholder = { Text("https://api.xkiro.com/v1") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = customModel,
-                            onValueChange = { customModel = it },
-                            label = { Text("Model ID") },
-                            placeholder = { Text("qwen/qwen3.8-max:free") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "Uses OpenAI Codex's built-in `amazon-bedrock-runtime` provider with `AWS_BEARER_TOKEN_BEDROCK` + `AWS_REGION` from Codespaces Secrets.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                CommandSnippetRow(
-                    label = "Codespaces Secrets",
-                    command = secretsSnippet,
-                    onCopy = onCopy,
-                )
-                CommandSnippetRow(
-                    label = "~/.codex/config.toml (auto-written by ruak-codex)",
-                    command = configSnippet,
-                    onCopy = onCopy,
-                )
-                CommandSnippetRow(
-                    label = "Launch command",
-                    command = launchCmd,
-                    onCopy = onCopy,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onOpenSecretsPage,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(HugeIcons.Key01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Codespaces Secrets")
-                    }
-                    FilledTonalButton(onClick = onOpenCodespace) {
-                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("Codespace")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CommandSnippetRow(
-    label: String,
-    command: String,
-    onCopy: (label: String, text: String) -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = command,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            IconButton(onClick = { onCopy(label, command) }) {
-                Icon(HugeIcons.Copy01, contentDescription = "Copy $label", modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -1282,7 +1456,7 @@ private fun CreateCodespaceSheet(
                         val hasDevcontainer = runCatching {
                             gitHubClient.readFile(
                                 config = config,
-                                repo = me.rerere.rikkahub.data.github.GitHubRepoRef(repo.owner, repo.name),
+                                repo = GitHubRepoRef(repo.owner, repo.name),
                                 branch = targetBranch,
                                 path = ".devcontainer/devcontainer.json",
                             )
