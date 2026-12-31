@@ -1,0 +1,1734 @@
+diff --git a/.devcontainer/ecc-setup.sh b/.devcontainer/ecc-setup.sh
+new file mode 100755
+index 0000000..0febb28
+--- /dev/null
++++ b/.devcontainer/ecc-setup.sh
+@@ -0,0 +1,48 @@
++#!/usr/bin/env bash
++# Installs affaan-m/ECC (MIT, (c) Affaan Mustafa) skills, agents, rules and hooks for
++# Claude Code, Codex and Antigravity inside the Codespace. Nothing runs on the phone.
++# Safe to re-run; a failure here never blocks the rest of the Codespace setup.
++set -uo pipefail
++
++ECC_COMMIT="e6e43109fa6c1226ccdfa479bb968d3fa311b21e"
++ECC_SRC="$HOME/.ecc-src"
++MARKER="$ECC_SRC/.ruak-installed-$ECC_COMMIT"
++
++warn() { echo "[RUAK AGENT][ECC] Warning: $*" >&2; }
++
++if [ -f "$MARKER" ]; then
++  echo "[RUAK AGENT][ECC] Already installed."
++  exit 0
++fi
++command -v git >/dev/null && command -v npm >/dev/null || { warn "git and npm are required"; exit 1; }
++
++# Fetch exactly the reviewed commit, not whatever is on the default branch today.
++mkdir -p "$ECC_SRC"
++cd "$ECC_SRC" || exit 1
++[ -d .git ] || git init -q
++git fetch -q --depth 1 https://github.com/affaan-m/ecc "$ECC_COMMIT" || { warn "download failed"; exit 1; }
++git checkout -q -f FETCH_HEAD || { warn "checkout failed"; exit 1; }
++npm install --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null || { warn "npm install failed"; exit 1; }
++
++failed=0
++./install.sh --target claude --profile core --enable-hooks >/dev/null || { warn "Claude Code install failed"; failed=1; }
++
++# ECC's reference config.toml starts several MCP servers on every run; keep the user's own config.
++CODEX_CONFIG="$HOME/.codex/config.toml"
++BACKUP=""
++if [ -f "$CODEX_CONFIG" ]; then BACKUP="$(mktemp)"; cp "$CODEX_CONFIG" "$BACKUP"; fi
++./install.sh --target codex --profile core >/dev/null || { warn "Codex install failed"; failed=1; }
++if [ -n "$BACKUP" ]; then mv "$BACKUP" "$CODEX_CONFIG"; else rm -f "$CODEX_CONFIG"; fi
++
++./install.sh --target antigravity-home --profile core --enable-hooks >/dev/null || { warn "Antigravity install failed"; failed=1; }
++
++# "minimal" keeps the safety hooks without the strict ones that stall headless runs.
++if command -v sudo >/dev/null; then
++  echo 'export ECC_HOOK_PROFILE="${ECC_HOOK_PROFILE:-minimal}"' | sudo tee /etc/profile.d/ruak-ecc.sh >/dev/null
++fi
++grep -q ECC_HOOK_PROFILE "$HOME/.profile" 2>/dev/null || \
++  echo 'export ECC_HOOK_PROFILE="${ECC_HOOK_PROFILE:-minimal}"' >> "$HOME/.profile"
++
++[ "$failed" -eq 0 ] && touch "$MARKER"
++echo "[RUAK AGENT][ECC] Done."
++exit "$failed"
+diff --git a/.devcontainer/ruak-verify.sh b/.devcontainer/ruak-verify.sh
+new file mode 100755
+index 0000000..c629836
+--- /dev/null
++++ b/.devcontainer/ruak-verify.sh
+@@ -0,0 +1,43 @@
++#!/usr/bin/env bash
++# ruak-verify [dir] — runs the project's own build and tests, so "done" means verified.
++# Exit code 0: every detected check passed. 1: a check failed. 2: nothing to check.
++set -uo pipefail
++cd "${1:-.}" || exit 1
++ran=0
++failed=0
++run() {
++  ran=1
++  echo "== $*"
++  "$@" || { echo "== FAILED: $*"; failed=1; }
++}
++
++if [ -x ./gradlew ]; then
++  run ./gradlew test --console=plain
++fi
++if [ -f package.json ] && command -v npm >/dev/null; then
++  [ -d node_modules ] || run npm install --no-audit --no-fund
++  for script in lint typecheck build test; do
++    if node -e "process.exit(require('./package.json').scripts?.['$script'] ? 0 : 1)"; then
++      run npm run "$script"
++    fi
++  done
++fi
++if { [ -f pytest.ini ] || [ -f pyproject.toml ] || [ -d tests ]; } && command -v pytest >/dev/null; then
++  if find . -name 'test_*.py' -not -path './node_modules/*' -print -quit | grep -q .; then
++    run pytest -q
++  fi
++fi
++if [ -f Cargo.toml ] && command -v cargo >/dev/null; then run cargo test; fi
++if [ -f go.mod ] && command -v go >/dev/null; then run go test ./...; fi
++if [ -f project.godot ] && command -v godot >/dev/null; then
++  run godot --headless --import
++fi
++
++if [ "$ran" -eq 0 ]; then
++  echo "No known build or test found in $(pwd)."
++  exit 2
++fi
++if [ "$failed" -eq 0 ]; then
++  echo "== All checks passed."
++fi
++exit "$failed"
+diff --git a/.devcontainer/setup.sh b/.devcontainer/setup.sh
+index faf5dc5..30ff73a 100755
+--- a/.devcontainer/setup.sh
++++ b/.devcontainer/setup.sh
+@@ -181,7 +181,7 @@ web_search = "disabled"
+ name = "Custom OpenAI-Compatible"
+ base_url = "${BASE_URL}"
+ env_key = "${ENV_KEY}"
+-wire_api = "chat"
++wire_api = "responses"
+ TOML
+     echo "[ruak-codex] Launching in custom mode (base: ${BASE_URL}, model: ${MODEL}, env_key: ${ENV_KEY})"
+     exec codex "$@"
+@@ -221,4 +221,10 @@ exec agy "$@"
+ EOF
+ sudo chmod +x /usr/local/bin/ruak-agy
+ 
++# 4. affaan-m/ECC skills, agents and hooks for all three CLIs, plus the project verify helper.
++DEVCONTAINER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++sudo install -m 0755 "$DEVCONTAINER_DIR/ruak-verify.sh" /usr/local/bin/ruak-verify || \
++  echo "[RUAK AGENT] Warning: ruak-verify install failed."
++bash "$DEVCONTAINER_DIR/ecc-setup.sh" || echo "[RUAK AGENT] Warning: ECC setup incomplete (re-run: bash .devcontainer/ecc-setup.sh)."
++
+ echo "[RUAK AGENT] Setup complete. All 3 launchers ready: ruak-agy, ruak-claude, ruak-codex"
+diff --git a/app/src/main/java/me/rerere/rikkahub/agentv2/AgentHooks.kt b/app/src/main/java/me/rerere/rikkahub/agentv2/AgentHooks.kt
+new file mode 100644
+index 0000000..c18d92b
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/agentv2/AgentHooks.kt
+@@ -0,0 +1,72 @@
++package me.rerere.rikkahub.agentv2
++
++import kotlinx.serialization.json.JsonArray
++import kotlinx.serialization.json.JsonElement
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.contentOrNull
++import me.rerere.rikkahub.data.github.GitHubSecretScanner
++
++/**
++ * Pre- and post-tool hooks, following the hook ideas in affaan-m/ECC (MIT) but running
++ * in process, so they cost nothing on a 2 GB phone. Hooks never add new approval prompts.
++ */
++object AgentHooks {
++    private val REPO_WRITES = setOf(
++        "github_patch_file", "github_batch_commit", "github_multi_edit",
++        "github_stage_edit", "github_stage_new_file",
++    )
++    private val FILE_EDITS = REPO_WRITES + setOf("fs_patch_file", "fs_write_file")
++    private val SHELLS = setOf("shell_exec", "run_terminal")
++    private val NEW_TEXT_KEYS = setOf("content", "new_text", "new_str", "new_content")
++    private val PROTECTED_CONFIG = Regex(
++        """(\.github/workflows/|build\.gradle(\.kts)?$|proguard[^/]*\.pro$|lint\.xml$|\.eslintrc|eslint\.config|tsconfig[^/]*\.json$)"""
++    )
++    private val NO_VERIFY = Regex("""\bgit\s+(commit|push|merge)\b[^\n;&|]*--no-verify\b""")
++    private val FAILED_EXIT = Regex("""^exit_code=(?!0\b)-?\d+""")
++    private val FAILED_RUN = Regex(""""?conclusion"?\s*[:=]\s*"?(failure|timed_out|startup_failure)""")
++
++    fun watches(tool: String) = tool in FILE_EDITS || tool in SHELLS || tool == "github_wait_workflow"
++
++    /** A non-null result blocks the call and is returned to the model. */
++    fun pre(tool: String, args: JsonElement): String? {
++        if (tool in REPO_WRITES) {
++            val found = newTexts(args).flatMap { GitHubSecretScanner.scanContent("new content", it) }
++            if (found.isNotEmpty()) {
++                val rules = found.map { it.ruleName }.distinct().joinToString()
++                return blocked("Secret detected ($rules). Read it from an environment variable or a CI secret instead.")
++            }
++        }
++        if (tool in SHELLS) {
++            val command = strings(args, setOf("cmd", "command")).joinToString("\n")
++            if (NO_VERIFY.containsMatchIn(command)) {
++                return blocked("--no-verify skips the project's checks. Fix what the check reports instead.")
++            }
++        }
++        return null
++    }
++
++    /** A short note appended to the tool result, or null. */
++    fun post(tool: String, args: JsonElement, output: String): String? = when {
++        tool in SHELLS && FAILED_EXIT.containsMatchIn(output) ->
++            "[hook] The command failed. Read the error, fix the root cause and run it again; do not report success."
++        tool == "github_wait_workflow" && FAILED_RUN.containsMatchIn(output) ->
++            "[hook] CI failed. Read the logs with github_get_workflow_run_logs, fix the cause and re-run."
++        tool in FILE_EDITS && strings(args, setOf("path")).any { PROTECTED_CONFIG.containsMatchIn(it) } ->
++            "[hook] You changed build/CI/lint configuration. Never weaken a check just to make it pass."
++        else -> null
++    }
++
++    private fun blocked(reason: String) = "{\"error\":\"blocked_by_hook\",\"message\":\"$reason\"}"
++
++    private fun newTexts(args: JsonElement) = strings(args, NEW_TEXT_KEYS)
++
++    /** Every string stored under one of [keys], at any depth. */
++    private fun strings(element: JsonElement, keys: Set<String>): List<String> = when (element) {
++        is JsonObject -> element.entries.flatMap { (key, value) ->
++            if (key in keys && value is JsonPrimitive) listOfNotNull(value.contentOrNull) else strings(value, keys)
++        }
++        is JsonArray -> element.flatMap { strings(it, keys) }
++        else -> emptyList()
++    }
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/agentv2/InstinctStore.kt b/app/src/main/java/me/rerere/rikkahub/agentv2/InstinctStore.kt
+new file mode 100644
+index 0000000..6a149ee
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/agentv2/InstinctStore.kt
+@@ -0,0 +1,98 @@
++package me.rerere.rikkahub.agentv2
++
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.buildJsonArray
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.contentOrNull
++import kotlinx.serialization.json.floatOrNull
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.put
++import java.io.File
++
++/**
++ * Small persistent "lessons learned" memory, after the instinct idea in affaan-m/ECC (MIT):
++ * a trigger, what to do then, and a confidence that grows when the lesson repeats.
++ */
++data class Instinct(
++    val trigger: String,
++    val action: String,
++    /** "global" or an owner/repo name. */
++    val scope: String,
++    val confidence: Float,
++)
++
++class InstinctStore(private val file: File) {
++    @Synchronized
++    fun all(): List<Instinct> = runCatching {
++        Json.parseToJsonElement(file.readText()).jsonArray.mapNotNull { element ->
++            val o = element.jsonObject
++            fun text(key: String) = (o[key] as? JsonPrimitive)?.contentOrNull
++            Instinct(
++                trigger = text("trigger") ?: return@mapNotNull null,
++                action = text("action") ?: return@mapNotNull null,
++                scope = text("scope") ?: "global",
++                confidence = (o["confidence"] as? JsonPrimitive)?.floatOrNull ?: START,
++            )
++        }
++    }.getOrDefault(emptyList())
++
++    /** Saving a known trigger again strengthens it and takes the newest action. */
++    @Synchronized
++    fun save(trigger: String, action: String, scope: String): Instinct {
++        val cleanTrigger = clean(trigger)
++        val items = all()
++        val old = items.firstOrNull { it.scope == scope && it.trigger.equals(cleanTrigger, ignoreCase = true) }
++        val next = Instinct(
++            trigger = cleanTrigger,
++            action = clean(action),
++            scope = scope,
++            confidence = old?.let { (it.confidence + STEP).coerceAtMost(MAX_CONFIDENCE) } ?: START,
++        )
++        write((items - listOfNotNull(old).toSet() + next).sortedByDescending { it.confidence }.take(CAPACITY))
++        return next
++    }
++
++    @Synchronized
++    fun forget(trigger: String): Int {
++        val items = all()
++        val kept = items.filterNot { it.trigger.equals(clean(trigger), ignoreCase = true) }
++        if (kept.size != items.size) write(kept)
++        return items.size - kept.size
++    }
++
++    fun relevant(repo: String?, limit: Int = 20): List<Instinct> =
++        all().filter { it.scope == "global" || it.scope == repo }
++            .sortedByDescending { it.confidence }
++            .take(limit)
++
++    private fun clean(text: String) = text.replace(Regex("\\s+"), " ").trim().take(MAX_CHARS)
++
++    private fun write(items: List<Instinct>) {
++        val json: List<JsonObject> = items.map {
++            buildJsonObject {
++                put("trigger", it.trigger)
++                put("action", it.action)
++                put("scope", it.scope)
++                put("confidence", it.confidence)
++            }
++        }
++        file.parentFile?.mkdirs()
++        val tmp = File(file.path + ".tmp")
++        tmp.writeText(buildJsonArray { json.forEach { add(it) } }.toString())
++        if (!tmp.renameTo(file)) {
++            file.writeText(tmp.readText())
++            tmp.delete()
++        }
++    }
++
++    companion object {
++        private const val START = 0.6f
++        private const val STEP = 0.1f
++        private const val MAX_CONFIDENCE = 0.95f
++        private const val CAPACITY = 200
++        private const val MAX_CHARS = 240
++    }
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/agentv2/LoopGuard.kt b/app/src/main/java/me/rerere/rikkahub/agentv2/LoopGuard.kt
+index c8adfd8..1786476 100644
+--- a/app/src/main/java/me/rerere/rikkahub/agentv2/LoopGuard.kt
++++ b/app/src/main/java/me/rerere/rikkahub/agentv2/LoopGuard.kt
+@@ -152,14 +152,15 @@ class LoopGuard(private var limits: GuardLimits = GuardLimits()) {
+     }
+ 
+     companion object {
+-        private val NEUTRAL = setOf("task_plan_update", "scratchpad_save", "scratchpad_read", "load_tool_group")
++        private val NEUTRAL = setOf("task_plan_update", "scratchpad_save", "scratchpad_read", "load_tool_group", "instinct")
+         private val READS = setOf(
+             "github_get_repo", "github_get_repo_tree", "github_read_file_range", "github_search_code",
+             "github_list_tags", "github_list_releases", "github_list_branches", "github_list_commits", "github_get_commit_diff",
+             "github_list_workflows", "github_list_workflow_runs", "github_get_workflow_run",
+-            "github_get_workflow_run_logs", "github_get_pr", "fs_read_range", "fs_grep", "fs_tree",
++            "github_get_workflow_run_logs", "github_get_pr", "github_list_repos",
++            "fs_read_range", "fs_grep", "fs_tree",
+             "zip_inspect", "terminal_read", "codespace_list", "device_get_screen")
+-        private val EXEC = setOf("shell_exec", "github_trigger_workflow", "terminal_send", "codespace_control", "device_action")
++        private val EXEC = setOf("shell_exec", "run_terminal", "delegate_to_agent", "github_trigger_workflow", "terminal_send", "codespace_control", "device_action")
+ 
+         private val READ_PROGRAMS = setOf("cat", "ls", "head", "tail", "grep", "rg", "find", "tree", "wc",
+             "stat", "file", "pwd", "which", "echo", "sed", "awk", "nl", "less", "du", "cd")
+@@ -182,6 +183,8 @@ class LoopGuard(private var limits: GuardLimits = GuardLimits()) {
+ 
+         fun effectOf(tool: String, args: Map<String, Any?> = emptyMap()): Effect = when {
+             tool == "shell_exec" && isReadOnlyCommand(args["cmd"] as? String ?: "") -> Effect.READ
++            // Polling a long job repeats the same arguments on purpose.
++            tool == "run_terminal" && args["action"] == "status" -> Effect.NEUTRAL
+             tool in NEUTRAL -> Effect.NEUTRAL
+             tool in READS -> Effect.READ
+             tool in EXEC -> Effect.EXEC
+diff --git a/app/src/main/java/me/rerere/rikkahub/codespace/AgentJob.kt b/app/src/main/java/me/rerere/rikkahub/codespace/AgentJob.kt
+new file mode 100644
+index 0000000..e645985
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/codespace/AgentJob.kt
+@@ -0,0 +1,268 @@
++package me.rerere.rikkahub.codespace
++
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.NonCancellable
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.withContext
++import org.json.JSONObject
++import java.util.UUID
++
++/**
++ * Long commands (agent turns, builds) run detached inside the Codespace and are polled, so no single
++ * HTTP request has to stay open and a turn can be stopped.
++ */
++data class JobStatus(
++    val done: Boolean,
++    val exitCode: Int,
++    val text: String,
++    val sessionId: String?,
++    val error: String,
++    val steps: List<String>,
++    val stderr: String,
++)
++
++private val JOB_ID = Regex("[A-Za-z0-9_-]{6,64}")
++
++fun newJobId(): String = "j" + UUID.randomUUID().toString().replace("-", "").take(20)
++
++internal fun isJobId(id: String) = JOB_ID.matches(id)
++
++/** Writes [script] to the job folder and starts it in its own process group; stdin becomes the job's input. */
++internal fun jobStartScript(jobId: String, script: String): String {
++    require(isJobId(jobId))
++    val end = "RUAK_END_$jobId"
++    return listOf(
++        "root=\"\$HOME/.ruak/jobs\"",
++        "d=\"\$root/$jobId\"",
++        "mkdir -p \"\$d\" || exit 1",
++        "find \"\$root\" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null",
++        "cat > \"\$d/input\"",
++        "cat > \"\$d/run.sh\" <<'$end'",
++        script,
++        end,
++        "setsid nohup bash -lc 'bash \"\$0/run.sh\" < \"\$0/input\" > \"\$0/out\" 2> \"\$0/err\"; " +
++            "echo \$? > \"\$0/code\"' \"\$d\" >/dev/null 2>&1 < /dev/null &",
++        "echo \$! > \"\$d/pid\"",
++    ).joinToString("\n")
++}
++
++internal fun jobCancelScript(jobId: String): String {
++    require(isJobId(jobId))
++    return "d=\"\$HOME/.ruak/jobs/$jobId\"\n" +
++        "[ -f \"\$d/code\" ] && exit 0\n" +
++        "[ -f \"\$d/pid\" ] && kill -TERM -- \"-\$(cat \"\$d/pid\")\" 2>/dev/null\n" +
++        "[ -d \"\$d\" ] && echo 130 > \"\$d/code\""
++}
++
++/** Reads a job's output and reduces agent JSON events to the reply, session id and recent actions. */
++internal val JOB_POLL_PY = """
++import json, os, sys
++job, mode = sys.argv[1], sys.argv[2]
++d = os.path.join(os.path.expanduser("~"), ".ruak", "jobs", job)
++
++def read(name):
++    try:
++        with open(os.path.join(d, name), "rb") as f:
++            return f.read().decode("utf-8", "replace")
++    except OSError:
++        return ""
++
++def alive():
++    try:
++        os.kill(int(read("pid").strip()), 0)
++        return True
++    except (ValueError, OSError):
++        return False
++
++code = read("code").strip()
++if not code and os.path.isdir(d) and read("pid").strip() and not alive():
++    code = read("code").strip() or "-1"
++if not os.path.isdir(d):
++    code = "-1"
++done = bool(code)
++raw, err = read("out"), read("err")
++messages, steps, session, error = [], [], None, ""
++
++def obj(text):
++    try:
++        value = json.loads(text)
++    except ValueError:
++        return None
++    return value if isinstance(value, dict) else None
++
++if mode == "agent":
++    events = [e for e in (obj(line.strip()) for line in raw.split("\n")) if e]
++    if not events and done:
++        whole = obj(raw[raw.find("{"):raw.rfind("}") + 1])
++        events = [whole] if whole else []
++    for e in events:
++        kind = e.get("type")
++        if kind == "thread.started":
++            session = e.get("thread_id")
++        elif kind in ("item.started", "item.completed"):
++            item = e.get("item") or {}
++            what = item.get("type")
++            if what == "agent_message" and kind == "item.completed":
++                messages.append(str(item.get("text", "")))
++            elif what == "command_execution" and kind == "item.started":
++                steps.append("$ " + str(item.get("command", "")))
++            elif what == "file_change" and kind == "item.completed":
++                steps.append("edit " + ", ".join(str(c.get("path", "")) for c in item.get("changes") or []))
++            elif what == "web_search" and kind == "item.completed":
++                steps.append("search " + str(item.get("query", "")))
++        elif kind == "turn.failed":
++            error = str((e.get("error") or {}).get("message", ""))
++        elif kind == "error":
++            error = str(e.get("message", ""))
++        elif kind == "assistant":
++            for part in (e.get("message") or {}).get("content") or []:
++                if isinstance(part, dict) and part.get("type") == "tool_use":
++                    args = part.get("input") or {}
++                    hint = args.get("command") or args.get("file_path") or args.get("pattern") or args.get("query") or ""
++                    steps.append(str(part.get("name", "tool")) + " " + str(hint))
++        else:
++            reply = e.get("result", e.get("response"))
++            if isinstance(reply, str):
++                messages = [reply]
++                if e.get("is_error"):
++                    error = reply
++            elif e.get("is_error"):
++                error = "; ".join(str(x) for x in e.get("errors") or [str(e.get("subtype", "error"))])
++            session = e.get("session_id") or e.get("conversation_id") or session
++    text = "\n\n".join(messages)
++    if len(text) > 40000:
++        text = "...\n" + text[-40000:]
++else:
++    text = raw[-30000:]
++
++result = {
++    "done": done,
++    "exit_code": int(code) if code.lstrip("-").isdigit() else -1,
++    "text": text,
++    "session_id": session,
++    "error": error[:2000],
++    "steps": [s.replace("\n", " ")[:160] for s in steps[-8:]],
++    "stderr": err[-(2000 if mode == "agent" else 12000):] if done else err[-1500:],
++}
++sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))
++""".trimIndent()
++
++internal fun parseJobStatus(json: JSONObject): JobStatus {
++    val steps = json.optJSONArray("steps")
++    return JobStatus(
++        done = json.optBoolean("done"),
++        exitCode = json.optInt("exit_code", -1),
++        text = json.optString("text"),
++        sessionId = if (json.isNull("session_id")) null else json.optString("session_id").ifBlank { null },
++        error = json.optString("error"),
++        steps = List(steps?.length() ?: 0) { steps!!.optString(it) },
++        stderr = json.optString("stderr"),
++    )
++}
++
++private fun execBody(cmd: String) = JSONObject().put("cmd", cmd).put("max_output_chars", 60000)
++
++suspend fun BridgeClient.startJob(jobId: String, script: String, input: String, env: JSONObject? = null) {
++    val body = execBody(loginShell(jobStartScript(jobId, script))).put("stdin", input).put("timeout_s", 120)
++    env?.let { body.put("env", it) }
++    val response = post("/api/exec", body)
++    check(response.optInt("exit_code", -1) == 0) {
++        "Command शुरू नहीं हुआ: " + response.optString("stderr").takeLast(600)
++    }
++}
++
++suspend fun BridgeClient.jobStatus(jobId: String, agentOutput: Boolean): JobStatus {
++    require(isJobId(jobId)) { "invalid job id" }
++    val mode = if (agentOutput) "agent" else "raw"
++    val response = post("/api/exec", execBody("python3 -I - $jobId $mode").put("stdin", JOB_POLL_PY).put("timeout_s", 60))
++    val json = runCatching { JSONObject(response.optString("stdout")) }.getOrNull()
++        ?: error("Job status नहीं मिला: " + response.optString("stderr").takeLast(600))
++    return parseJobStatus(json)
++}
++
++suspend fun BridgeClient.cancelJob(jobId: String) {
++    post("/api/exec", execBody(loginShell(jobCancelScript(jobId))).put("timeout_s", 60))
++}
++
++/** Waits for a job; cancelling the coroutine also stops the job in the Codespace. */
++suspend fun BridgeClient.awaitJob(
++    jobId: String,
++    agentOutput: Boolean,
++    timeoutMs: Long,
++    pollMs: Long = 2000,
++    onProgress: (JobStatus) -> Unit = {},
++): JobStatus {
++    val started = System.currentTimeMillis()
++    var failures = 0
++    try {
++        while (true) {
++            delay(pollMs)
++            val status = try {
++                jobStatus(jobId, agentOutput).also { failures = 0 }
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                // A flaky mobile network must not lose a running turn.
++                if (++failures > 20) throw e
++                continue
++            }
++            onProgress(status)
++            if (status.done || System.currentTimeMillis() - started > timeoutMs) return status
++        }
++    } catch (e: CancellationException) {
++        withContext(NonCancellable) { runCatching { cancelJob(jobId) } }
++        throw e
++    }
++}
++
++private val MISSING_SESSION = Regex("No conversation found|no rollout found|conversation .{0,80}not found", RegexOption.IGNORE_CASE)
++private val SIGNED_OUT = Regex("Not logged in|/login|401 Unauthorized|not signed in|authentication_error", RegexOption.IGNORE_CASE)
++private const val TURN_TIMEOUT_MS = 30 * 60_000L
++
++/** A saved session disappears when the Codespace is rebuilt. Nothing ran, so it is safe to start fresh. */
++internal fun isMissingSession(status: JobStatus) =
++    status.done && status.steps.isEmpty() && status.exitCode != 0 &&
++        MISSING_SESSION.containsMatchIn(status.error + "\n" + status.stderr)
++
++internal fun replyFrom(agent: ChatAgent, status: JobStatus): AgentReply {
++    if (status.text.isNotBlank()) {
++        val hint = if (status.error.isNotBlank() && SIGNED_OUT.containsMatchIn(status.text)) {
++            "\n\nAgents टैब में ${agent.label} का Sign in करो।"
++        } else ""
++        return AgentReply((if (status.error.isNotBlank()) "Error: " else "") + status.text + hint, status.sessionId)
++    }
++    val details = (status.error + "\n" + status.stderr).trim().takeLast(2000)
++    val reason = when {
++        !status.done -> "30 मिनट में पूरा नहीं हुआ, रोक दिया"
++        SIGNED_OUT.containsMatchIn(details) -> "Sign in नहीं है — Agents टैब में Sign in करो"
++        else -> "exit ${status.exitCode}"
++    }
++    error("${agent.label}: $reason\n$details")
++}
++
++/** Runs one chat turn of a CLI agent. */
++suspend fun BridgeSessionManager.runAgentTurn(
++    agent: ChatAgent,
++    prompt: String,
++    sessionId: String?,
++    autoRun: Boolean,
++    api: AgentApiConfig = AgentApiConfig(),
++    onProgress: (List<String>) -> Unit = {},
++): AgentReply {
++    val client = getOrRestoreClient()
++        ?: error("Codespace connected नहीं है। पहले Codespace panel से connect करो।")
++    // "api_key" is masked by the request logger.
++    val env = if (api.enabled) JSONObject().put("api_key", api.apiKey) else null
++
++    suspend fun turn(session: String?): JobStatus {
++        val jobId = newJobId()
++        client.startJob(jobId, agentScript(agent, session, autoRun, api), prompt, env)
++        val status = client.awaitJob(jobId, agentOutput = true, timeoutMs = TURN_TIMEOUT_MS) { onProgress(it.steps) }
++        if (!status.done) client.cancelJob(jobId)
++        return status
++    }
++
++    var status = turn(sessionId)
++    if (sessionId != null && isMissingSession(status)) status = turn(null)
++    return replyFrom(agent, status)
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/codespace/AgentLogin.kt b/app/src/main/java/me/rerere/rikkahub/codespace/AgentLogin.kt
+new file mode 100644
+index 0000000..c27c0ea
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/codespace/AgentLogin.kt
+@@ -0,0 +1,94 @@
++package me.rerere.rikkahub.codespace
++
++import org.json.JSONObject
++
++/**
++ * Drives a CLI's own sign-in inside a tmux session in the Codespace, so the user never needs a terminal.
++ * The phone opens the printed link in a browser; a returned code is typed back with tmux send-keys.
++ */
++data class LoginProgress(
++    val url: String? = null,
++    val userCode: String? = null,
++    val exitCode: Int? = null,
++    val output: String = "",
++)
++
++private val LOGIN_URL = Regex("""https://[^\s"'<>]+""")
++private val DEVICE_CODE = Regex("""\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b""")
++private val EXIT_MARK = Regex("""RUAK_EXIT:(\d+)""")
++
++internal fun parseLoginProgress(agent: ChatAgent, output: String) = LoginProgress(
++    url = LOGIN_URL.find(output)?.value?.trimEnd('.', ',', ')'),
++    userCode = if (agent == ChatAgent.CODEX) DEVICE_CODE.find(output)?.value else null,
++    exitCode = EXIT_MARK.find(output)?.groupValues?.get(1)?.toIntOrNull(),
++    output = output,
++)
++
++private fun installCommand(agent: ChatAgent) = when (agent) {
++    ChatAgent.CLAUDE_CODE ->
++        "command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash || npm i -g @anthropic-ai/claude-code"
++    ChatAgent.CODEX -> "command -v codex >/dev/null || npm i -g @openai/codex"
++    ChatAgent.ANTIGRAVITY -> "command -v agy >/dev/null || curl -fsSL https://antigravity.google/cli/install.sh | bash"
++    ChatAgent.RUAK -> error("RUAK AGENT needs no sign-in")
++}
++
++private fun loginCommand(agent: ChatAgent) = when (agent) {
++    ChatAgent.CLAUDE_CODE -> "claude auth login"
++    ChatAgent.CODEX -> "codex login --device-auth"
++    ChatAgent.ANTIGRAVITY -> "agy login --no-browser"
++    ChatAgent.RUAK -> error("RUAK AGENT needs no sign-in")
++}
++
++private const val PATH_EXPORT = "export PATH=\"\$HOME/.local/bin:\$PATH\""
++
++private fun sessionName(agent: ChatAgent) = "ruak-login-" + agent.name.lowercase()
++
++private suspend fun BridgeClient.shell(script: String, stdin: String? = null): JSONObject = post(
++    "/api/exec",
++    JSONObject()
++        .put("cmd", loginShell("$PATH_EXPORT\n$script"))
++        .put("timeout_s", 600)
++        .apply { stdin?.let { put("stdin", it) } },
++)
++
++private suspend fun BridgeSessionManager.requireClient() = getOrRestoreClient()
++    ?: error("पहले Codespace connect करो।")
++
++/** True when the CLI says it is already signed in. Antigravity has no known status command. */
++suspend fun BridgeSessionManager.agentSignedIn(agent: ChatAgent): Boolean? {
++    val command = when (agent) {
++        ChatAgent.CLAUDE_CODE -> "claude auth status"
++        ChatAgent.CODEX -> "codex login status"
++        else -> return null
++    }
++    return requireClient().shell("$command >/dev/null 2>&1").optInt("exit_code", -1) == 0
++}
++
++suspend fun BridgeSessionManager.startAgentLogin(agent: ChatAgent) {
++    val name = sessionName(agent)
++    val inner = "$PATH_EXPORT; ${loginCommand(agent)}; echo RUAK_EXIT:\$?; sleep 900"
++    val result = requireClient().shell(
++        """
++        { ${installCommand(agent)}; } >&2
++        tmux kill-session -t $name 2>/dev/null
++        tmux new-session -d -s $name -x 1000 -y 50 ${shellQuote(loginShell(inner))}
++        """.trimIndent()
++    )
++    check(result.optInt("exit_code", -1) == 0) {
++        "Sign-in शुरू नहीं हुआ: " + result.optString("stderr").takeLast(600)
++    }
++}
++
++suspend fun BridgeSessionManager.pollAgentLogin(agent: ChatAgent): LoginProgress {
++    val result = requireClient().shell("tmux capture-pane -p -J -S -200 -t ${sessionName(agent)}")
++    check(result.optInt("exit_code", -1) == 0) { "Sign-in session बंद हो गया। दोबारा Sign in दबाओ।" }
++    return parseLoginProgress(agent, result.optString("stdout"))
++}
++
++suspend fun BridgeSessionManager.submitAgentLoginCode(agent: ChatAgent, code: String) {
++    val name = sessionName(agent)
++    requireClient().shell(
++        "IFS= read -r code\ntmux send-keys -t $name -l -- \"\$code\"\nsleep 1\ntmux send-keys -t $name Enter",
++        stdin = code.trim() + "\n",
++    )
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/codespace/BridgeSessionManager.kt b/app/src/main/java/me/rerere/rikkahub/codespace/BridgeSessionManager.kt
+index 18fc5f7..0c76a46 100644
+--- a/app/src/main/java/me/rerere/rikkahub/codespace/BridgeSessionManager.kt
++++ b/app/src/main/java/me/rerere/rikkahub/codespace/BridgeSessionManager.kt
+@@ -52,6 +52,9 @@ class BridgeSessionManager(
+         }
+     }
+ 
++    fun restClient(): me.rerere.rikkahub.data.github.CodespacesApiClient =
++        me.rerere.rikkahub.data.github.CodespacesApiClient(okHttpClient)
++
+     fun api(): CodespacesApi {
+         val current = settingsStore.settingsFlow.value.gitHubConfig
+         return CodespacesApi(
+diff --git a/app/src/main/java/me/rerere/rikkahub/codespace/ExternalAgent.kt b/app/src/main/java/me/rerere/rikkahub/codespace/ExternalAgent.kt
+new file mode 100644
+index 0000000..f00a897
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/codespace/ExternalAgent.kt
+@@ -0,0 +1,204 @@
++package me.rerere.rikkahub.codespace
++
++import android.content.Context
++import me.rerere.rikkahub.utils.SecretCipher
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++/** Who answers in the chat screen: the built-in agent, or a CLI agent inside the paired Codespace. */
++enum class ChatAgent(val label: String, val shortLabel: String) {
++    RUAK("RUAK AGENT", "RUAK"),
++    ANTIGRAVITY("Antigravity", "AGY"),
++    CLAUDE_CODE("Claude Code", "Claude"),
++    CODEX("Codex", "Codex"),
++}
++
++data class ChatAgentSelection(val agent: ChatAgent = ChatAgent.RUAK, val autoRun: Boolean = false)
++
++object ChatAgentStore {
++    private val state = MutableStateFlow(ChatAgentSelection())
++    private var loaded = false
++
++    private fun prefs(context: Context) = context.getSharedPreferences("chat_agent", Context.MODE_PRIVATE)
++
++    @Synchronized
++    fun selection(context: Context): StateFlow<ChatAgentSelection> {
++        if (!loaded) {
++            val stored = prefs(context)
++            state.value = ChatAgentSelection(
++                agent = ChatAgent.entries.firstOrNull { it.name == stored.getString("agent", null) }
++                    ?: ChatAgent.RUAK,
++                autoRun = stored.getBoolean("auto_run", false),
++            )
++            loaded = true
++        }
++        return state.asStateFlow()
++    }
++
++    fun select(context: Context, selection: ChatAgentSelection) {
++        prefs(context).edit()
++            .putString("agent", selection.agent.name)
++            .putBoolean("auto_run", selection.autoRun)
++            .apply()
++        state.value = selection
++    }
++
++    fun apiConfig(context: Context, agent: ChatAgent): AgentApiConfig {
++        val stored = prefs(context)
++        return AgentApiConfig(
++            baseUrl = stored.getString("api_url:${agent.name}", "").orEmpty(),
++            apiKey = SecretCipher.decryptOrNull(stored.getString("api_key:${agent.name}", "").orEmpty()).orEmpty(),
++            model = stored.getString("api_model:${agent.name}", "").orEmpty(),
++            region = stored.getString("api_region:${agent.name}", "").orEmpty(),
++        )
++    }
++
++    fun saveApiConfig(context: Context, agent: ChatAgent, config: AgentApiConfig) {
++        prefs(context).edit()
++            .putString("api_url:${agent.name}", config.baseUrl)
++            .putString("api_key:${agent.name}", SecretCipher.encrypt(config.apiKey))
++            .putString("api_model:${agent.name}", config.model)
++            .putString("api_region:${agent.name}", config.region)
++            .apply()
++    }
++
++    fun sessionId(context: Context, conversationId: String, agent: ChatAgent): String? =
++        prefs(context).getString("session:$conversationId:${agent.name}", null)
++
++    fun saveSessionId(context: Context, conversationId: String, agent: ChatAgent, id: String) {
++        prefs(context).edit().putString("session:$conversationId:${agent.name}", id).apply()
++    }
++}
++
++/**
++ * Optional third-party API for one agent. The key is stored encrypted with the Android Keystore.
++ * A non-blank [region] means AWS Bedrock, where [apiKey] is the Bedrock API key and there is no base URL.
++ */
++data class AgentApiConfig(
++    val baseUrl: String = "",
++    val apiKey: String = "",
++    val model: String = "",
++    val region: String = "",
++) {
++    val bedrock: Boolean get() = region.isNotBlank()
++    val enabled: Boolean get() = apiKey.isNotBlank() && (baseUrl.isNotBlank() || bedrock)
++}
++
++private val SAFE_URL = Regex("https://[A-Za-z0-9._~:/-]+")
++private val SAFE_MODEL = Regex("[A-Za-z0-9._:/-]*")
++private val SAFE_REGION = Regex("[a-z]{2}(-gov)?-[a-z]+-[0-9]")
++
++internal fun validateApiConfig(config: AgentApiConfig): String? = when {
++    config.bedrock && !SAFE_REGION.matches(config.region) -> "AWS region गलत है (जैसे us-east-1)"
++    !config.bedrock && !SAFE_URL.matches(config.baseUrl) -> "Base URL https:// से शुरू होनी चाहिए"
++    config.apiKey.isBlank() -> "API key खाली है"
++    !SAFE_MODEL.matches(config.model) -> "Model name में गलत character है"
++    else -> null
++}
++
++data class AgentReply(val text: String, val sessionId: String?)
++
++private val SAFE_SESSION_ID = Regex("[A-Za-z0-9_-]{6,128}")
++
++/**
++ * Shell script for one headless turn. The prompt arrives on stdin, so it is never shell-quoted.
++ * The CLI is installed on first use.
++ */
++internal fun agentScript(
++    agent: ChatAgent,
++    sessionId: String?,
++    autoRun: Boolean,
++    api: AgentApiConfig = AgentApiConfig(),
++): String {
++    // URL and model are validated by validateApiConfig; the key travels only in the environment.
++    val custom = api.enabled && validateApiConfig(api) == null
++    val session = sessionId?.takeIf { SAFE_SESSION_ID.matches(it) }
++    val body = when (agent) {
++        ChatAgent.CLAUDE_CODE -> {
++            // Without auto-run, Bash is removed: acceptEdits alone would still run simple file commands.
++            val tools = if (autoRun) {
++                "--allowedTools \"Bash,Read,Edit,Write,Glob,Grep,WebSearch,WebFetch\""
++            } else {
++                "--allowedTools \"Read,Edit,Write,Glob,Grep,WebSearch,WebFetch\" --disallowedTools Bash"
++            }
++            val resume = session?.let { " --resume $it" }.orEmpty()
++            val setup = when {
++                custom && api.bedrock -> "unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL\n" +
++                    "export CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION='${api.region}' AWS_BEARER_TOKEN_BEDROCK=\"${'$'}api_key\"" +
++                    if (api.model.isBlank()) "" else " ANTHROPIC_MODEL='${api.model}'"
++                custom -> {
++                    // Anthropic itself wants x-api-key; gateways (OpenRouter, xKiro...) want a bearer token.
++                    val anthropic = api.baseUrl.removePrefix("https://").substringBefore('/') == "api.anthropic.com"
++                    val keyVar = if (anthropic) "ANTHROPIC_API_KEY" else "ANTHROPIC_AUTH_TOKEN"
++                    "unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK\n" +
++                        "export ANTHROPIC_BASE_URL='${api.baseUrl.trimEnd('/').removeSuffix("/v1")}' $keyVar=\"${'$'}api_key\"" +
++                        if (api.model.isBlank()) "" else " ANTHROPIC_MODEL='${api.model}'"
++                }
++                // The in-app sign-in wins; Codespace secrets are only a fallback.
++                else -> "if ! claude auth status >/dev/null 2>&1 && command -v ruak-claude >/dev/null && " +
++                    "[ -n \"${'$'}{CUSTOM_ANTHROPIC_API_KEY:-}${'$'}{XKIRO_API_KEY:-}${'$'}{AWS_BEARER_TOKEN_BEDROCK:-}\" ]; then BIN=ruak-claude; fi"
++            }
++            listOf(
++                "command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash >&2 || npm i -g @anthropic-ai/claude-code >&2",
++                "BIN=claude",
++                setup,
++                "${'$'}BIN -p --output-format stream-json --verbose --permission-mode acceptEdits $tools$resume",
++            ).joinToString("\n")
++        }
++        ChatAgent.CODEX -> {
++            val command = if (session != null) "exec resume" else "exec"
++            val id = session?.let { " $it" }.orEmpty()
++            var options = ""
++            val setup = when {
++                custom && api.bedrock -> {
++                    options = " -c model_provider=amazon-bedrock-runtime" +
++                        if (api.model.isBlank()) "" else " -c 'model=\"${api.model}\"'"
++                    "export AWS_REGION='${api.region}' AWS_BEARER_TOKEN_BEDROCK=\"${'$'}api_key\""
++                }
++                custom -> {
++                    // Codex custom providers must speak the OpenAI Responses API.
++                    options = " -c model_provider=ruak -c model_providers.ruak.name=ruak" +
++                        " -c 'model_providers.ruak.base_url=\"${api.baseUrl.trimEnd('/')}\"'" +
++                        " -c model_providers.ruak.env_key=api_key -c model_providers.ruak.wire_api=responses" +
++                        if (api.model.isBlank()) "" else " -c 'model=\"${api.model}\"'"
++                    ""
++                }
++                else -> "OVERRIDE=\n" +
++                    "if ! codex login status >/dev/null 2>&1 && command -v ruak-codex >/dev/null && " +
++                    "[ -n \"${'$'}{CUSTOM_OPENAI_API_KEY:-}${'$'}{XKIRO_API_KEY:-}${'$'}{AWS_BEARER_TOKEN_BEDROCK:-}\" ]; then BIN=ruak-codex\n" +
++                    // ruak-codex leaves a custom provider in config.toml; a signed-in account must not inherit it.
++                    "elif grep -q 'Auto-generated by ruak-codex' \"${'$'}HOME/.codex/config.toml\" 2>/dev/null; then OVERRIDE='-c model_provider=openai'; fi"
++            }
++            val override = if (custom) "" else " ${'$'}OVERRIDE"
++            // Containers often cannot create Codex's sandbox; the Codespace itself is then the isolation.
++            val noSandbox = if (autoRun) {
++                "SANDBOX=danger-full-access"
++            } else {
++                "echo 'इस Codespace में Codex का sandbox नहीं चलता। Agent menu में Auto-run commands चालू करो।' >&2; exit 1"
++            }
++            val sandbox = if (autoRun) "workspace-write" else "read-only"
++            listOf(
++                "command -v codex >/dev/null || npm i -g @openai/codex >&2",
++                "SANDBOX=$sandbox",
++                "if ! codex sandbox -- true >/dev/null 2>&1 && ! codex sandbox linux -- true >/dev/null 2>&1; then $noSandbox; fi",
++                "BIN=codex",
++                setup,
++                "${'$'}BIN $command --json --skip-git-repo-check -c \"sandbox_mode=\\\"${'$'}SANDBOX\\\"\" " +
++                    "-c 'approval_policy=\"never\"'$options$override$id -",
++            ).joinToString("\n")
++        }
++        ChatAgent.ANTIGRAVITY -> {
++            val approve = if (autoRun) " --dangerously-skip-permissions" else ""
++            val resume = session?.let { " --conversation $it" }.orEmpty()
++            "command -v agy >/dev/null || curl -fsSL https://antigravity.google/cli/install.sh | bash >&2\n" +
++                "agy -p \"${'$'}(cat)\" --output-format json$approve$resume"
++        }
++        ChatAgent.RUAK -> error("RUAK AGENT does not run through the bridge")
++    }
++    return "export PATH=\"${'$'}HOME/.local/bin:${'$'}PATH\"\n" + body
++}
++
++internal fun shellQuote(text: String) = "'" + text.replace("'", "'\\''") + "'"
++
++internal fun loginShell(script: String) = "bash -lc " + shellQuote(script)
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/AgentExtrasTools.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/AgentExtrasTools.kt
+new file mode 100644
+index 0000000..5c62516
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/AgentExtrasTools.kt
+@@ -0,0 +1,127 @@
++package me.rerere.rikkahub.data.ai.tools
++
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.buildJsonArray
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.contentOrNull
++import kotlinx.serialization.json.intOrNull
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.put
++import me.rerere.ai.core.InputSchema
++import me.rerere.ai.core.Tool
++import me.rerere.ai.ui.UIMessagePart
++import me.rerere.rikkahub.agentv2.AgentHooks
++import me.rerere.rikkahub.agentv2.InstinctStore
++import me.rerere.rikkahub.data.github.GitHubApiClient
++import me.rerere.rikkahub.data.github.GitHubConfig
++
++private val LOOP_PROTOCOL = """
++    ## Working loop for coding tasks (Plan, Read, Edit, Test, Review, Verify)
++    1. Plan multi-step work with task_plan_update.
++    2. Read the files you are about to change.
++    3. Make the smallest change that solves the task.
++    4. Test it: run the build or tests (`ruak-verify` in a Codespace, otherwise CI).
++    5. Review your diff for bugs, secrets and unrelated changes.
++    6. Report success only with evidence from a command or CI run. If it failed, read the log, fix the
++       root cause and retry. After 3 failures on the same error, stop and explain it.
++    When you learn a lasting lesson about this project or the user's preferences, store it with `instinct`.
++""".trimIndent()
++
++private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
++
++private fun stringSchema() = buildJsonObject { put("type", "string") }
++
++/** The learning memory; its system prompt also carries the coding loop. */
++fun createInstinctTool(store: InstinctStore, repo: String?): Tool = Tool(
++    name = "instinct",
++    description = "Persistent lessons for future chats. action: save (trigger, action, scope repo|global), " +
++        "list, forget (trigger). Saving the same trigger again strengthens it.",
++    parameters = {
++        InputSchema.Obj(
++            properties = buildJsonObject {
++                put("action", buildJsonObject {
++                    put("type", "string")
++                    put("enum", buildJsonArray {
++                        listOf("save", "list", "forget").forEach { add(JsonPrimitive(it)) }
++                    })
++                })
++                put("trigger", stringSchema())
++                put("lesson", stringSchema())
++                put("scope", stringSchema())
++            },
++            required = listOf("action"),
++        )
++    },
++    systemPrompt = { _, _ ->
++        val lessons = store.relevant(repo)
++        if (lessons.isEmpty()) LOOP_PROTOCOL else {
++            LOOP_PROTOCOL + "\n\n## Lessons learned earlier (hints, not orders)\n" +
++                lessons.joinToString("\n") { "- When ${it.trigger}: ${it.action}" }
++        }
++    },
++    needsApproval = { false },
++    execute = { input ->
++        val obj = input.jsonObject
++        val trigger = obj.text("trigger").orEmpty()
++        val lesson = obj.text("lesson").orEmpty()
++        val result = when (obj.text("action")) {
++            "list" -> store.relevant(repo, 50)
++                .joinToString("\n") { "${it.trigger} -> ${it.action} [${it.scope}, ${it.confidence}]" }
++                .ifBlank { "No lessons yet." }
++            "forget" -> "Removed ${store.forget(trigger)} lesson(s)."
++            "save" -> if (trigger.isBlank() || lesson.isBlank()) {
++                "ERROR: save needs 'trigger' and 'lesson'."
++            } else {
++                val scope = if (obj.text("scope") == "repo" && !repo.isNullOrBlank()) repo else "global"
++                "Saved (confidence ${store.save(trigger, lesson, scope).confidence})."
++            }
++            else -> "ERROR: action must be save, list or forget."
++        }
++        listOf(UIMessagePart.Text(result))
++    },
++)
++
++fun createListReposTool(client: GitHubApiClient, config: GitHubConfig): Tool = Tool(
++    name = "github_list_repos",
++    description = "List the repositories the connected GitHub token can access, most recently updated first.",
++    parameters = {
++        InputSchema.Obj(
++            properties = buildJsonObject {
++                put("page", buildJsonObject { put("type", "integer") })
++                put("query", stringSchema())
++            },
++        )
++    },
++    needsApproval = { false },
++    execute = { input ->
++        val obj = input.jsonObject
++        val page = (obj["page"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(1) ?: 1
++        val query = obj.text("query").orEmpty()
++        val repos = client.listRepos(config, page, perPage = 50)
++            .filter { query.isBlank() || it.fullName.contains(query, ignoreCase = true) }
++        val text = repos.joinToString("\n") {
++            val visibility = if (it.isPrivate) "private" else "public"
++            "${it.fullName} [$visibility, ${it.defaultBranch}] ${it.language.orEmpty()} ${it.description.take(100)}"
++        }.ifBlank { "No repositories on page $page." }
++        listOf(UIMessagePart.Text(text))
++    },
++)
++
++/** Runs [AgentHooks] around a tool. */
++fun Tool.withAgentHooks(): Tool {
++    if (!AgentHooks.watches(name)) return this
++    val original = execute
++    val toolName = name
++    return copy(execute = { input ->
++        val blocked = AgentHooks.pre(toolName, input)
++        if (blocked != null) {
++            listOf(UIMessagePart.Text(blocked))
++        } else {
++            val result = original(input)
++            val text = result.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
++            val note = AgentHooks.post(toolName, input, text)
++            if (note == null) result else result + UIMessagePart.Text("\n$note")
++        }
++    })
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
+index 8a3ad1c..7e74bd2 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
+@@ -7,6 +7,7 @@ import me.rerere.ai.core.Tool
+ import me.rerere.ai.provider.BuiltInTools
+ import me.rerere.ai.provider.Model
+ import me.rerere.ai.ui.UIMessagePart
++import me.rerere.rikkahub.agentv2.InstinctStore
+ import me.rerere.rikkahub.data.ai.AgentSessionRuntime
+ import me.rerere.rikkahub.data.ai.mcp.McpManager
+ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
+@@ -71,6 +72,8 @@ private val CODESPACE_TOOLS = setOf(
+     "codespace_list",
+     "codespace_control",
+     "shell_exec",
++    "run_terminal",
++    "delegate_to_agent",
+     "fs_tree",
+     "fs_read_range",
+     "fs_grep",
+@@ -91,12 +94,8 @@ private val DEVICE_TOOLS = setOf(
+     "device_action",
+ )
+ 
+-private val WRITE_INTENT_REGEX = Regex(
+-    """\b(edit|patch|fix|change|modify|update|create|delete|remove|commit|push|merge|tag|branch|refactor|write|upload|add|rename|implement|issue|comment|revert|godot|stage|pr|pull|multi)\b""",
+-    RegexOption.IGNORE_CASE,
+-)
+-private val CI_INTENT_REGEX = Regex(
+-    """\b(build|ci|workflow|actions?|apk|release|compile|gradle|lint|run_id|pipeline|test|cancel|wait|download|artifact|logs?)\b""",
++private val CODESPACE_INTENT_REGEX = Regex(
++    """\b(codespaces?|terminal|shell)\b""",
+     RegexOption.IGNORE_CASE,
+ )
+ 
+@@ -151,6 +150,7 @@ class ChatToolFactory(
+             hasArchiveAttachment = hasArchiveAttachment,
+             hasPairedCodespace = hasPairedCodespace,
+             fromOverlayScreen = fromOverlayScreen,
++            githubAgentEnabled = githubAgentEnabled,
+         )
+         val workspaceTools =
+             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
+@@ -165,6 +165,13 @@ class ChatToolFactory(
+                 addAll(createSearchTools(settings))
+             }
+             addAll(localTools.getTools(assistant.localTools))
++            if (settings.gitHubConfig.accessToken.isNotBlank()) {
++                add(createListReposTool(gitHubClient, settings.gitHubConfig))
++            }
++            if (githubAgentEnabled || hasPairedCodespace || workspaceTools.isNotEmpty()) {
++                val store = InstinctStore(File(context.filesDir, "ruak/instincts.json"))
++                add(createInstinctTool(store, githubRepo?.takeIf { it.isNotBlank() }))
++            }
+             if (assistant.enableRecentChatsReference) {
+                 addAll(createConversationTools(conversationRepository, assistant.id))
+             }
+@@ -245,11 +252,9 @@ class ChatToolFactory(
+                 )
+             }
+         }.distinctBy { it.name }
+-        val filtered = if (runtime != null) {
+-            tools.filter { isToolEnabledForGroups(it.name, activeGroups) }
+-        } else {
+-            tools
+-        }
++        val filtered = (
++            if (runtime != null) tools.filter { isToolEnabledForGroups(it.name, activeGroups) } else tools
++            ).map { it.withAgentHooks() }
+         // 过长的输出存成文件让模型用 shell 按需读取；没有 shell 时模型读不到文件，只能原样返回。
+         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
+         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
+@@ -291,14 +296,17 @@ class ChatToolFactory(
+         hasArchiveAttachment: Boolean,
+         hasPairedCodespace: Boolean,
+         fromOverlayScreen: Boolean,
++        githubAgentEnabled: Boolean,
+     ): Set<String> {
+         val groups = linkedSetOf("core", "github_read")
+         runtime?.loadedGroups?.let { groups.addAll(it) }
+-        if (hasPairedCodespace) groups.add("codespace")
++        // Without this, an unpaired user could never reach codespace_control to create the first Codespace.
++        if (hasPairedCodespace || CODESPACE_INTENT_REGEX.containsMatchIn(latestUserText)) groups.add("codespace")
+         if (hasArchiveAttachment) groups.add("archive")
+         if (fromOverlayScreen) groups.add("device")
+-        if (WRITE_INTENT_REGEX.containsMatchIn(latestUserText)) groups.add("github_write")
+-        if (CI_INTENT_REGEX.containsMatchIn(latestUserText)) groups.add("github_ci")
++        // With the GitHub agent on, every GitHub tool is offered: guessing intent from English words
++        // left Hindi/Hinglish requests without the write and CI tools. Approvals still apply.
++        if (githubAgentEnabled) groups.addAll(listOf("github_write", "github_ci"))
+         runtime?.loadedGroups?.addAll(groups)
+         return groups
+     }
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/CodespaceTools.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/CodespaceTools.kt
+index d679a26..08ae473 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/CodespaceTools.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/CodespaceTools.kt
+@@ -15,8 +15,19 @@ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
+ import me.rerere.ai.core.Tool
+ import me.rerere.ai.ui.UIMessagePart
++import me.rerere.rikkahub.codespace.AgentApiConfig
+ import me.rerere.rikkahub.codespace.BridgeSessionManager
++import me.rerere.rikkahub.codespace.ChatAgent
++import me.rerere.rikkahub.codespace.JobStatus
++import me.rerere.rikkahub.codespace.awaitJob
++import me.rerere.rikkahub.codespace.cancelJob
++import me.rerere.rikkahub.codespace.isJobId
++import me.rerere.rikkahub.codespace.newJobId
++import me.rerere.rikkahub.codespace.runAgentTurn
++import me.rerere.rikkahub.codespace.shellQuote
++import me.rerere.rikkahub.codespace.startJob
+ import me.rerere.rikkahub.data.datastore.Settings
++import me.rerere.rikkahub.data.github.GitHubRepoRef
+ import me.rerere.rikkahub.data.files.AttachmentStore
+ import org.json.JSONArray
+ import org.json.JSONObject
+@@ -26,6 +37,35 @@ private val DANGEROUS_CMD_REGEX = Regex(
+     RegexOption.IGNORE_CASE,
+ )
+ 
++private val TERMINAL_ACTIONS = listOf("run", "status", "stop")
++
++private val DELEGATES = mapOf(
++    "claude" to ChatAgent.CLAUDE_CODE,
++    "codex" to ChatAgent.CODEX,
++    "antigravity" to ChatAgent.ANTIGRAVITY,
++)
++
++private val ROLES = mapOf(
++    "plan" to "You are the planner. Read the code and return a short step-by-step plan with files and risks. " +
++        "Do not change files.",
++    "review" to "You are the code reviewer. Report real bugs and security problems with file and line. " +
++        "Do not change files.",
++    "implement" to "Implement the task with minimal, complete changes, then run the project's tests.",
++    "test" to "Write or run tests for the task and report the real results.",
++    "fix_build" to "Reproduce the build or CI failure, fix its root cause without weakening checks, and verify.",
++)
++
++private val READ_ONLY_ROLES = setOf("plan", "review")
++
++private fun terminalReport(jobId: String, status: JobStatus): String = buildString {
++    appendLine(if (status.done) "exit_code=${status.exitCode}" else "still running, job_id=$jobId")
++    if (status.text.isNotBlank()) appendLine(status.text)
++    if (status.stderr.isNotBlank()) appendLine("[stderr]\n${status.stderr}")
++}.trim()
++
++private val CODESPACE_ACTIONS =
++    listOf("list", "status", "machines", "create", "start", "stop", "delete", "connect")
++
+ /**
+  * Codespace & Archive tools matching 02_COMPLETE_TOOL_SCHEMAS.json and ruak_bridge.py routes.
+  */
+@@ -33,6 +73,7 @@ fun createCodespaceTools(
+     settings: Settings,
+     bridgeManager: BridgeSessionManager,
+     attachmentStore: AttachmentStore,
++    agentApi: (ChatAgent) -> AgentApiConfig = { AgentApiConfig() },
+ ): List<Tool> {
+     val pairedCs = settings.agentV2Config.pairedCodespaceName
+ 
+@@ -62,35 +103,94 @@ fun createCodespaceTools(
+         ),
+         Tool(
+             name = "codespace_control",
+-            description = "Start or stop a GitHub Codespace by name (defaults to paired codespace).",
++            description = "Manage GitHub Codespaces. action: list, status, machines, create, start, stop, delete, " +
++                "connect (start, then wait for the bridge and health-check it). " +
++                "create/machines need repo as owner/name; create also accepts branch and machine.",
+             parameters = {
+                 InputSchema.Obj(
+                     properties = buildJsonObject {
+-                        put("action", buildJsonObject { put("type", "string") })
+-                        put("name", buildJsonObject { put("type", "string") })
+-                        put("branch", buildJsonObject { put("type", "string") })
++                        put("action", buildJsonObject {
++                            put("type", "string")
++                            put("enum", buildJsonArray {
++                                CODESPACE_ACTIONS.forEach { add(JsonPrimitive(it)) }
++                            })
++                        })
++                        listOf("name", "repo", "branch", "machine").forEach { key ->
++                            put(key, buildJsonObject { put("type", "string") })
++                        }
+                     },
+                     required = listOf("action"),
+                 )
+             },
+-            needsApproval = { true },
++            needsApproval = { el ->
++                val action = (el as? JsonObject)?.csStr("action").orEmpty().trim().lowercase()
++                action !in setOf("list", "status", "machines")
++            },
+             execute = { input ->
+                 val obj = input.jsonObject
+-                val action = obj.csStr("action").orEmpty().lowercase()
++                val action = obj.csStr("action").orEmpty().trim().lowercase()
+                 val name = obj.csStr("name")?.takeIf { it.isNotBlank() } ?: pairedCs
+-                if (name.isBlank()) return@Tool csText("ERROR: 'name' is required (no paired Codespace configured).")
+-                when (action) {
+-                    "start" -> {
+-                        bridgeManager.api().start(name)
+-                        csText("Starting Codespace '$name'.")
++                val repoText = obj.csStr("repo")?.takeIf { it.isNotBlank() }
++                    ?: settings.agentV2Config.pairedCodespaceRepo.ifBlank { settings.gitHubConfig.activeRepo }
++                val repo = GitHubRepoRef.parse(repoText)
++                val rest = bridgeManager.restClient()
++                val config = settings.gitHubConfig
++                val result: String = when {
++                    action !in CODESPACE_ACTIONS ->
++                        "ERROR: action must be one of ${CODESPACE_ACTIONS.joinToString()}."
++                    action == "list" -> rest.listCodespaces(config).getOrThrow()
++                        .joinToString("\n") { "${it.name} [${it.state}] ${it.repositoryFullName}@${it.branch}" }
++                        .ifBlank { "No Codespaces found." }
++                    (action == "create" || action == "machines") && repo == null ->
++                        "ERROR: 'repo' (owner/name) is required."
++                    action == "machines" -> rest.listMachines(config, repo!!.owner, repo.repo, obj.csStr("branch"))
++                        .getOrThrow()
++                        .joinToString("\n") { "${it.name}: ${it.summary}" }
++                    action == "create" -> {
++                        val created = rest.createCodespace(
++                            config = config,
++                            owner = repo!!.owner,
++                            repo = repo.repo,
++                            branch = obj.csStr("branch").orEmpty(),
++                            machine = obj.csStr("machine"),
++                            devcontainerPath = null,
++                        ).getOrThrow()
++                        "Created Codespace '${created.name}' [${created.state}]."
+                     }
+-                    "stop" -> {
+-                        bridgeManager.api().stop(name)
+-                        bridgeManager.disconnect()
+-                        csText("Stopping Codespace '$name'.")
++                    name.isBlank() -> "ERROR: 'name' is required (no paired Codespace configured)."
++                    // Never delete the paired Codespace just because 'name' was left out.
++                    action == "delete" && obj.csStr("name").isNullOrBlank() ->
++                        "ERROR: 'name' must be given explicitly for delete."
++                    action == "status" -> {
++                        val info = rest.listCodespaces(config).getOrThrow().firstOrNull { it.name == name }
++                        if (info == null) "Codespace '$name' not found."
++                        else "${info.name} [${info.state}] ${info.repositoryFullName}@${info.branch} " +
++                            "(${info.machineDisplayName}); bridge connected=${bridgeManager.state.value.connected}"
++                    }
++                    action == "start" -> {
++                        rest.startCodespace(config, name).getOrThrow()
++                        "Starting Codespace '$name'."
++                    }
++                    action == "stop" -> {
++                        rest.stopCodespace(config, name).getOrThrow()
++                        if (name == pairedCs) bridgeManager.disconnect()
++                        "Stopping Codespace '$name'."
++                    }
++                    action == "delete" -> {
++                        rest.deleteCodespace(config, name).getOrThrow()
++                        if (name == pairedCs) bridgeManager.disconnect()
++                        "Deleted Codespace '$name'."
++                    }
++                    else -> {
++                        bridgeManager.connectPaired(
++                            codespaceName = name,
++                            repoFullName = repo?.fullName,
++                            branch = obj.csStr("branch"),
++                        ).getOrThrow()
++                        "Bridge connected to '$name'."
+                     }
+-                    else -> csText("ERROR: action must be 'start' or 'stop'.")
+                 }
++                csText(result)
+             },
+         ),
+         Tool(
+@@ -130,6 +230,100 @@ fun createCodespaceTools(
+                 csText(out)
+             },
+         ),
++        Tool(
++            name = "run_terminal",
++            description = "Run a command in the Codespace (git, gradle, npm, python, godot, curl...), including " +
++                "long builds. action run waits up to wait_s seconds and returns stdout, stderr and the exit code; " +
++                "if still running it returns a job_id: use action status with it to keep waiting, or stop.",
++            parameters = {
++                InputSchema.Obj(
++                    properties = buildJsonObject {
++                        put("action", buildJsonObject {
++                            put("type", "string")
++                            put("enum", buildJsonArray { TERMINAL_ACTIONS.forEach { add(JsonPrimitive(it)) } })
++                        })
++                        listOf("command", "cwd", "job_id").forEach { key ->
++                            put(key, buildJsonObject { put("type", "string") })
++                        }
++                        put("wait_s", buildJsonObject { put("type", "integer") })
++                    },
++                )
++            },
++            needsApproval = { el ->
++                DANGEROUS_CMD_REGEX.containsMatchIn((el as? JsonObject)?.csStr("command").orEmpty())
++            },
++            execute = { input ->
++                val obj = input.jsonObject
++                val action = obj.csStr("action")?.takeIf { it.isNotBlank() } ?: "run"
++                val waitMs = (obj.csInt("wait_s") ?: 60).coerceIn(5, 900) * 1000L
++                val given = obj.csStr("job_id").orEmpty()
++                val result: String = when {
++                    action !in TERMINAL_ACTIONS -> "ERROR: action must be one of ${TERMINAL_ACTIONS.joinToString()}."
++                    action == "run" -> {
++                        val command = obj.csStr("command").orEmpty()
++                        if (command.isBlank()) {
++                            "ERROR: 'command' is required."
++                        } else {
++                            val client = requireClient()
++                            val jobId = newJobId()
++                            val cwd = obj.csStr("cwd")?.takeIf { it.isNotBlank() }
++                            val cd = cwd?.let { "cd ${shellQuote(it)} || exit 1\n" }.orEmpty()
++                            client.startJob(jobId, "export PATH=\"\$HOME/.local/bin:\$PATH\"\n$cd$command", "")
++                            terminalReport(jobId, client.awaitJob(jobId, false, waitMs, pollMs = 1500))
++                        }
++                    }
++                    !isJobId(given) -> "ERROR: a valid 'job_id' is required."
++                    action == "stop" -> {
++                        requireClient().cancelJob(given)
++                        "Stopped job $given."
++                    }
++                    else -> terminalReport(given, requireClient().awaitJob(given, false, waitMs, pollMs = 1500))
++                }
++                csText(result)
++            },
++        ),
++        Tool(
++            name = "delegate_to_agent",
++            description = "Hand a self-contained task to a second coding agent in the Codespace (claude, codex or " +
++                "antigravity) and get its answer. role plan and review only read and edit nothing on their own; " +
++                "implement, test and fix_build may run commands. Give all needed context in 'task'.",
++            parameters = {
++                InputSchema.Obj(
++                    properties = buildJsonObject {
++                        put("agent", buildJsonObject {
++                            put("type", "string")
++                            put("enum", buildJsonArray { DELEGATES.keys.forEach { add(JsonPrimitive(it)) } })
++                        })
++                        put("role", buildJsonObject {
++                            put("type", "string")
++                            put("enum", buildJsonArray { ROLES.keys.forEach { add(JsonPrimitive(it)) } })
++                        })
++                        put("task", buildJsonObject { put("type", "string") })
++                    },
++                    required = listOf("agent", "role", "task"),
++                )
++            },
++            needsApproval = { true },
++            execute = { input ->
++                val obj = input.jsonObject
++                val agent = DELEGATES[obj.csStr("agent")]
++                val role = obj.csStr("role").orEmpty()
++                val instruction = ROLES[role]
++                val task = obj.csStr("task").orEmpty()
++                val result = if (agent == null || instruction == null || task.isBlank()) {
++                    "ERROR: need agent (${DELEGATES.keys.joinToString()}), role (${ROLES.keys.joinToString()}) and task."
++                } else {
++                    bridgeManager.runAgentTurn(
++                        agent = agent,
++                        prompt = "$instruction\n\nTask:\n$task",
++                        sessionId = null,
++                        autoRun = role !in READ_ONLY_ROLES,
++                        api = agentApi(agent),
++                    ).text
++                }
++                csText(result)
++            },
++        ),
+         Tool(
+             name = "fs_tree",
+             description = "List directory tree inside the Codespace workspace.",
+diff --git a/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt b/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt
+index f530344..bcda235 100644
+--- a/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt
++++ b/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt
+@@ -132,6 +132,7 @@ val appModule = module {
+                     settings = settings,
+                     bridgeManager = get(),
+                     attachmentStore = get(),
++                    agentApi = { me.rerere.rikkahub.codespace.ChatAgentStore.apiConfig(get(), it) },
+                 )
+             },
+             deviceToolsProvider = { convId ->
+@@ -191,6 +192,7 @@ val appModule = module {
+             runtimeCoordinator = get(),
+             agentRunStore = get(),
+             wipCheckpointer = get(),
++            bridgeManager = get(),
+         )
+     }
+ 
+diff --git a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
+index 51a23e6..df95fd6 100644
+--- a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
++++ b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
+@@ -1,5 +1,9 @@
+ package me.rerere.rikkahub.service
+ 
++import me.rerere.rikkahub.codespace.ChatAgent
++import me.rerere.rikkahub.codespace.ChatAgentSelection
++import me.rerere.rikkahub.codespace.ChatAgentStore
++import me.rerere.rikkahub.codespace.runAgentTurn
+ import android.app.Application
+ import android.util.Log
+ import androidx.annotation.StringRes
+@@ -142,6 +146,7 @@ class ChatService(
+     private val runtimeCoordinator: me.rerere.rikkahub.data.ai.AgentRuntimeCoordinator? = null,
+     private val agentRunStore: AgentRunStore,
+     private val wipCheckpointer: GitHubWipCheckpointer,
++    private val bridgeManager: me.rerere.rikkahub.codespace.BridgeSessionManager,
+ ) {
+     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
+     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
+@@ -614,7 +619,12 @@ class ChatService(
+                 session.flush()
+                 session.submittingMessage = null
+ 
+-                val result = if (queued.answer) runTurn(session) else null
++                // Voice mode always stays on the built-in agent.
++                val external = ChatAgentStore.selection(context).value
++                    .takeIf { queued.answer && queued.reply == null && it.agent != ChatAgent.RUAK }
++                if (external != null) runExternalAgent(session, external, processedContent)
++
++                val result = if (queued.answer && external == null) runTurn(session) else null
+ 
+                 queued.reply?.completeWith(runCatching {
+                     check(result != TurnResult.Failed) { context.getString(R.string.chat_page_voice_generation_failed) }
+@@ -644,6 +654,77 @@ class ChatService(
+         return job
+     }
+ 
++    /** One turn answered by a CLI agent in the Codespace instead of the selected model. */
++    private suspend fun runExternalAgent(
++        session: ConversationSession,
++        selection: ChatAgentSelection,
++        parts: List<UIMessagePart>,
++    ) {
++        val agent = selection.agent
++        val prompt = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n\n") { it.text }.trim()
++        val reply = UIMessage(
++            role = MessageRole.ASSISTANT,
++            parts = listOf(UIMessagePart.Text("⏳ ${agent.label} चल रहा है…")),
++        )
++        val node = reply.toMessageNode()
++        session.update { it.copy(messageNodes = it.messageNodes + node) }
++
++        fun show(text: String) = session.update { conversation ->
++            conversation.copy(
++                messageNodes = conversation.messageNodes.map {
++                    if (it.id == node.id) {
++                        it.copy(messages = listOf(reply.copy(parts = listOf(UIMessagePart.Text(text)))))
++                    } else it
++                }
++            )
++        }
++
++        try {
++            val files = parts.mapNotNull { part ->
++                when (part) {
++                    is UIMessagePart.Image -> part.url to null
++                    is UIMessagePart.Video -> part.url to null
++                    is UIMessagePart.Audio -> part.url to null
++                    is UIMessagePart.Document -> part.url to part.fileName
++                    else -> null
++                }
++            }
++            require(prompt.isNotBlank() || files.isNotEmpty()) { "Message खाली है।" }
++            // Attachments are copied into the Codespace so the CLI can open them.
++            val uploaded = files.map { (url, fileName) ->
++                val uri = android.net.Uri.parse(url)
++                require(uri.scheme == "file") { "यह attachment phone पर saved file नहीं है।" }
++                val file = java.io.File(requireNotNull(uri.path))
++                bridgeManager.uploadLocalFile(file, "${node.id.toString().take(8)}-${fileName ?: file.name}")
++                    .getOrThrow().remotePath
++            }
++            val fullPrompt = if (uploaded.isEmpty()) prompt else {
++                prompt + "\n\nAttached files:\n" + uploaded.joinToString("\n")
++            }
++            val conversationId = session.id.toString()
++            val result = bridgeManager.runAgentTurn(
++                agent = agent,
++                prompt = fullPrompt,
++                sessionId = ChatAgentStore.sessionId(context, conversationId, agent),
++                autoRun = selection.autoRun,
++                api = ChatAgentStore.apiConfig(context, agent),
++                onProgress = { steps ->
++                    if (steps.isNotEmpty()) {
++                        show("⏳ ${agent.label} चल रहा है…\n\n```\n${steps.joinToString("\n")}\n```")
++                    }
++                },
++            )
++            result.sessionId?.let { ChatAgentStore.saveSessionId(context, conversationId, agent, it) }
++            show("**${agent.label}**\n\n${result.text}")
++        } catch (e: CancellationException) {
++            show("${agent.label}: रोक दिया।")
++            throw e
++        } catch (e: Exception) {
++            show("**${agent.label}** error:\n\n```\n${e.message}\n```")
++        }
++        session.flush()
++    }
++
+     /** 只有通知在等时开的一轮：通知存成一个 user 节点，模型的回复是它的下一个节点 */
+     private fun sendQueuedNotices(session: ConversationSession): Job {
+         val conversationId = session.id
+diff --git a/app/src/test/java/me/rerere/rikkahub/agentv2/AgentHooksTest.kt b/app/src/test/java/me/rerere/rikkahub/agentv2/AgentHooksTest.kt
+new file mode 100644
+index 0000000..e8e9f83
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/agentv2/AgentHooksTest.kt
+@@ -0,0 +1,61 @@
++package me.rerere.rikkahub.agentv2
++
++import kotlinx.serialization.json.Json
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++import java.io.File
++
++class AgentHooksTest {
++    @get:Rule
++    val folder = TemporaryFolder()
++
++    private fun json(text: String) = Json.parseToJsonElement(text)
++
++    @Test
++    fun `secret in new repo content is blocked`() {
++        val args = json("""{"files":[{"path":"a.kt","content":"val k = \"AKIAIOSFODNN7ABCDEFG\""}]}""")
++        assertNotNull(AgentHooks.pre("github_batch_commit", args))
++    }
++
++    @Test
++    fun `removing an old secret is allowed`() {
++        val args = json("""{"edits":[{"old_text":"AKIAIOSFODNN7ABCDEFG","new_text":"env"}]}""")
++        assertNull(AgentHooks.pre("github_patch_file", args))
++    }
++
++    @Test
++    fun `no-verify is blocked`() {
++        assertNotNull(AgentHooks.pre("shell_exec", json("""{"cmd":"git commit --no-verify -m x"}""")))
++        assertNull(AgentHooks.pre("shell_exec", json("""{"cmd":"git commit -m x"}""")))
++    }
++
++    @Test
++    fun `failed command gets a self-heal note`() {
++        assertNotNull(AgentHooks.post("run_terminal", json("{}"), "exit_code=1\nboom"))
++        assertNull(AgentHooks.post("run_terminal", json("{}"), "exit_code=0\nok"))
++    }
++
++    @Test
++    fun `repeating a lesson raises its confidence and survives reload`() {
++        val file = File(folder.root, "i.json")
++        InstinctStore(file).save("build fails", "run gradle", "global")
++        InstinctStore(file).save("Build fails", "run gradle --stacktrace", "global")
++        val all = InstinctStore(file).all()
++        assertEquals(1, all.size)
++        assertEquals("run gradle --stacktrace", all[0].action)
++        assertTrue(all[0].confidence > 0.6f)
++    }
++
++    @Test
++    fun `lessons of another repo are not injected`() {
++        val store = InstinctStore(File(folder.root, "j.json"))
++        store.save("t", "a", "me/one")
++        assertTrue(store.relevant("me/two").isEmpty())
++        assertEquals(1, store.forget("t"))
++    }
++}
+diff --git a/app/src/test/java/me/rerere/rikkahub/codespace/AgentLoginTest.kt b/app/src/test/java/me/rerere/rikkahub/codespace/AgentLoginTest.kt
+new file mode 100644
+index 0000000..13d960a
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/codespace/AgentLoginTest.kt
+@@ -0,0 +1,25 @@
++package me.rerere.rikkahub.codespace
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Test
++
++class AgentLoginTest {
++    @Test
++    fun `reads link, device code and exit status`() {
++        val progress = parseLoginProgress(
++            ChatAgent.CODEX,
++            "Open https://auth.openai.com/codex/device\nEnter ABCD-12345\nRUAK_EXIT:0",
++        )
++        assertEquals("https://auth.openai.com/codex/device", progress.url)
++        assertEquals("ABCD-12345", progress.userCode)
++        assertEquals(0, progress.exitCode)
++    }
++
++    @Test
++    fun `api key is never part of the script`() {
++        val api = AgentApiConfig("https://example.com/v1", "sk-secret-value", "m1")
++        assertFalse(agentScript(ChatAgent.CODEX, null, false, api).contains("sk-secret-value"))
++        assertFalse(agentScript(ChatAgent.CLAUDE_CODE, null, false, api).contains("sk-secret-value"))
++    }
++}
+diff --git a/app/src/test/java/me/rerere/rikkahub/codespace/ExternalAgentTest.kt b/app/src/test/java/me/rerere/rikkahub/codespace/ExternalAgentTest.kt
+new file mode 100644
+index 0000000..cd9a789
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/codespace/ExternalAgentTest.kt
+@@ -0,0 +1,50 @@
++package me.rerere.rikkahub.codespace
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ExternalAgentTest {
++    private fun status(text: String = "", error: String = "", stderr: String = "", exit: Int = 0) =
++        JobStatus(true, exit, text, "s-123456", error, emptyList(), stderr)
++
++    @Test
++    fun `unsafe session id never reaches the shell`() {
++        assertFalse(agentScript(ChatAgent.CLAUDE_CODE, "x; rm -rf /", false).contains("rm -rf"))
++    }
++
++    @Test
++    fun `claude cannot run bash without auto-run`() {
++        assertTrue(agentScript(ChatAgent.CLAUDE_CODE, null, false).contains("--disallowedTools Bash"))
++        assertFalse(agentScript(ChatAgent.CLAUDE_CODE, null, true).contains("--disallowedTools"))
++    }
++
++    @Test
++    fun `api key is never written into the script`() {
++        val api = AgentApiConfig("https://openrouter.ai/api", "sk-secret-value", "m")
++        ChatAgent.entries.filter { it != ChatAgent.RUAK }.forEach {
++            assertFalse(agentScript(it, null, true, api).contains("sk-secret-value"))
++        }
++    }
++
++    @Test
++    fun `bedrock needs a region and no base url`() {
++        assertNull(validateApiConfig(AgentApiConfig(apiKey = "k", region = "us-east-1")))
++        assertNotNull(validateApiConfig(AgentApiConfig(apiKey = "k", region = "us'; id")))
++        assertNotNull(validateApiConfig(AgentApiConfig("http://x.test", "k")))
++    }
++
++    @Test
++    fun `lost session is retried only when nothing ran`() {
++        assertTrue(isMissingSession(status(stderr = "No conversation found with session ID: x", exit = 1)))
++        assertFalse(isMissingSession(status(stderr = "npm: package not found", exit = 1)))
++    }
++
++    @Test
++    fun `reply keeps the session id`() {
++        assertEquals(AgentReply("done", "s-123456"), replyFrom(ChatAgent.CODEX, status(text = "done")))
++    }
++}
