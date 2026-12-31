@@ -10,13 +10,18 @@
       "version": "latest"
     }
   },
-  "forwardPorts": [7681],
+  "forwardPorts": [7681, 9876],
   "portsAttributes": {
     "7681": {
       "label": "RUAK AGENT Private Web Terminal (ttyd)",
       "onAutoForward": "silent",
       "visibility": "private",
       "requireLocalPort": false
+    },
+    "9876": {
+      "label": "RUAK Bridge",
+      "onAutoForward": "silent",
+      "visibility": "public"
     }
   },
   "secrets": {
@@ -55,6 +60,6 @@
     }
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",
-  "postStartCommand": "bash .devcontainer/start-terminal.sh",
+  "postStartCommand": "bash -c 'nohup python3 ruak_bridge.py --port 9876 > /tmp/ruak_bridge.log 2>&1 & bash .devcontainer/start-terminal.sh'",
   "remoteUser": "vscode"
 }
