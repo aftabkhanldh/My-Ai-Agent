@@ -64,6 +64,16 @@ class AttachmentStore(private val context: Context) {
                     }
                 }
                 val prompt = buildPromptForFile(id, name, kind, target, total)
+                    ?: run {
+                        val lower = name.lowercase()
+                        if (lower.endsWith(".pdf") || lower.endsWith(".docx")) {
+                            val res = UniversalFileReader.readForAgent(context, Uri.fromFile(target), name)
+                            if (res.content.isNotBlank()) {
+                                val more = if (res.truncated) "\n[truncated; upload to Codespace to read the rest]" else ""
+                                "[Attachment $id: $name]\n${res.content}$more"
+                            } else null
+                        } else null
+                    }
                 RuakAttachment(id, name, kind, total, target, prompt)
             } catch (e: Throwable) {
                 target.delete()

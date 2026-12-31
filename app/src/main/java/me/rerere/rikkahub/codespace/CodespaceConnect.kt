@@ -74,7 +74,8 @@ object PairingKeys {
     }
 
     fun decrypt(base64: String): ByteArray {
-        val key = keyStore().getKey(ALIAS, null) as PrivateKey
+        val key = keyStore().getKey(ALIAS, null) as? PrivateKey
+            ?: throw IllegalStateException("Pairing key missing. Run 'Set up bridge' first.")
         val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
         cipher.init(
             Cipher.DECRYPT_MODE,
@@ -194,7 +195,7 @@ class CodespacesApi(
             progress("Starting Codespace...")
             start(name)
         }
-        for (attempt in 1..60) {
+        for (attempt in 1..200) {
             val state = get(name).optString("state")
             if (state == "Available") {
                 val endpoint = discover(owner, repo, name, urlOverride = override)
@@ -208,7 +209,10 @@ class CodespacesApi(
             }
             delay(3000)
         }
-        throw BridgeException(504, "Bridge did not come online. Check .devcontainer postStartCommand and .ruak/pairing.pub.")
+        throw BridgeException(
+            504,
+            "Bridge did not come online. Run 'bash .ruak/bridge/setup_ruak_bridge.sh logs' in the Codespace to check why."
+        )
     }
 }
 

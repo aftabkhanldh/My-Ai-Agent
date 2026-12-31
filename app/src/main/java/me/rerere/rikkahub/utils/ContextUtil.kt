@@ -125,11 +125,17 @@ fun Context.openAccessibilitySettings() {
  */
 fun Context.openUrl(url: String) {
     Log.i(TAG, "openUrl: $url")
+    val uri = url.toUri()
     runCatching {
         val intent = CustomTabsIntent.Builder()
             .setShowTitle(true)
             .build()
-        intent.launchUrl(this, url.toUri())
+        intent.launchUrl(this, uri)
+    }.recoverCatching {
+        val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            if (getActivity() == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(viewIntent)
     }.onFailure {
         it.printStackTrace()
         Toast.makeText(this, "Failed to open URL: $url", Toast.LENGTH_SHORT).show()

@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.codespace.ChatAgent
+import me.rerere.rikkahub.codespace.ChatAgentSelection
+import me.rerere.rikkahub.codespace.ChatAgentStore
+import me.rerere.rikkahub.codespace.runAgentTurn
 import android.app.Application
 import android.util.Log
 import androidx.annotation.StringRes
@@ -142,6 +146,7 @@ class ChatService(
     private val runtimeCoordinator: me.rerere.rikkahub.data.ai.AgentRuntimeCoordinator? = null,
     private val agentRunStore: AgentRunStore,
     private val wipCheckpointer: GitHubWipCheckpointer,
+    private val bridgeManager: me.rerere.rikkahub.codespace.BridgeSessionManager,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -614,7 +619,12 @@ class ChatService(
                 session.flush()
                 session.submittingMessage = null
 
-                val result = if (queued.answer) runTurn(session) else null
+                // Voice mode always stays on the built-in agent.
+                val external = ChatAgentStore.selection(context).value
+                    .takeIf { queued.answer && queued.reply == null && it.agent != ChatAgent.RUAK }
+                if (external != null) runExternalAgent(session, external, processedContent)
+
+                val result = if (queued.answer && external == null) runTurn(session) else null
 
                 queued.reply?.completeWith(runCatching {
                     check(result != TurnResult.Failed) { context.getString(R.string.chat_page_voice_generation_failed) }
@@ -642,6 +652,77 @@ class ChatService(
         }
         session.setJob(job)
         return job
+    }
+
+    /** One turn answered by a CLI agent in the Codespace instead of the selected model. */
+    private suspend fun runExternalAgent(
+        session: ConversationSession,
+        selection: ChatAgentSelection,
+        parts: List<UIMessagePart>,
+    ) {
+        val agent = selection.agent
+        val prompt = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n\n") { it.text }.trim()
+        val reply = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Text("⏳ ${agent.label} चल रहा है…")),
+        )
+        val node = reply.toMessageNode()
+        session.update { it.copy(messageNodes = it.messageNodes + node) }
+
+        fun show(text: String) = session.update { conversation ->
+            conversation.copy(
+                messageNodes = conversation.messageNodes.map {
+                    if (it.id == node.id) {
+                        it.copy(messages = listOf(reply.copy(parts = listOf(UIMessagePart.Text(text)))))
+                    } else it
+                }
+            )
+        }
+
+        try {
+            val files = parts.mapNotNull { part ->
+                when (part) {
+                    is UIMessagePart.Image -> part.url to null
+                    is UIMessagePart.Video -> part.url to null
+                    is UIMessagePart.Audio -> part.url to null
+                    is UIMessagePart.Document -> part.url to part.fileName
+                    else -> null
+                }
+            }
+            require(prompt.isNotBlank() || files.isNotEmpty()) { "Message खाली है।" }
+            // Attachments are copied into the Codespace so the CLI can open them.
+            val uploaded = files.map { (url, fileName) ->
+                val uri = android.net.Uri.parse(url)
+                require(uri.scheme == "file") { "यह attachment phone पर saved file नहीं है।" }
+                val file = java.io.File(requireNotNull(uri.path))
+                bridgeManager.uploadLocalFile(file, "${node.id.toString().take(8)}-${fileName ?: file.name}")
+                    .getOrThrow().remotePath
+            }
+            val fullPrompt = if (uploaded.isEmpty()) prompt else {
+                prompt + "\n\nAttached files:\n" + uploaded.joinToString("\n")
+            }
+            val conversationId = session.id.toString()
+            val result = bridgeManager.runAgentTurn(
+                agent = agent,
+                prompt = fullPrompt,
+                sessionId = ChatAgentStore.sessionId(context, conversationId, agent),
+                autoRun = selection.autoRun,
+                api = ChatAgentStore.apiConfig(context, agent),
+                onProgress = { steps ->
+                    if (steps.isNotEmpty()) {
+                        show("⏳ ${agent.label} चल रहा है…\n\n```\n${steps.joinToString("\n")}\n```")
+                    }
+                },
+            )
+            result.sessionId?.let { ChatAgentStore.saveSessionId(context, conversationId, agent, it) }
+            show("**${agent.label}**\n\n${result.text}")
+        } catch (e: CancellationException) {
+            show("${agent.label}: रोक दिया।")
+            throw e
+        } catch (e: Exception) {
+            show("**${agent.label}** error:\n\n```\n${e.message}\n```")
+        }
+        session.flush()
     }
 
     /** 只有通知在等时开的一轮：通知存成一个 user 节点，模型的回复是它的下一个节点 */

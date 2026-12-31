@@ -256,10 +256,10 @@ private fun ChatListNormal(
         val listener: (Boolean) -> Boolean = { isVolumeUp ->
             val displaySetting = currentDisplaySetting
             if (displaySetting.enableVolumeKeyScroll) {
-                // 列表视口包含标题栏和输入区遮住的部分，翻页时只按可见区域计算
+                // LazyColumn already starts below the top bar; subtract only bottom overlay + list margin
                 val padding = currentInnerPadding
                 val coveredPx = with(density) {
-                    (padding.calculateTopPadding() + 32.dp + padding.calculateBottomPadding()).toPx()
+                    (32.dp + padding.calculateBottomPadding()).toPx()
                 }
                 val scrollAmount = (state.layoutInfo.viewportSize.height - coveredPx) *
                     displaySetting.volumeKeyScrollRatio
@@ -343,16 +343,19 @@ private fun ChatListNormal(
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
-                // 顶部留白放进 contentPadding，让消息可以滚动到透明标题栏下面
-                contentPadding = PaddingValues(16.dp) + PaddingValues(
-                    top = innerPadding.calculateTopPadding(),
-                    bottom = 32.dp + innerPadding.calculateBottomPadding(),
+                // Keep messages strictly below the top bar & quick pills so text never overlaps them
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 48.dp + innerPadding.calculateBottomPadding(),
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxSize()
-                    .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .topFadingEdge(12.dp)
                     .hazeSource(state = hazeState),
             ) {
             itemsIndexed(

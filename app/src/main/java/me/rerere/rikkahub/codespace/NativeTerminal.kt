@@ -90,12 +90,12 @@ class TerminalSession(
 ) {
     private val _state = MutableStateFlow(TerminalState())
     val state = _state.asStateFlow()
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
     private var retry: Job? = null
-    private var attempts = 0
-    private var cols = 48
-    private var rows = 36
-    private var closed = true
+    @Volatile private var attempts = 0
+    @Volatile private var cols = 48
+    @Volatile private var rows = 36
+    @Volatile private var closed = true
 
     fun open(columns: Int, lines: Int) {
         cols = columns
@@ -108,6 +108,7 @@ class TerminalSession(
         socket?.cancel()
         socket = client.terminal(name, cols, rows, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== socket) return
                 attempts = 0
                 _state.value = _state.value.copy(connected = true, status = "Live", ended = false)
             }
@@ -117,9 +118,9 @@ class TerminalSession(
                 val message = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (message.optString("type")) {
                     "screen", "history" -> {
-                        val array = message.getJSONArray("lines")
-                        val lines = List(array.length()) { array.getString(it) }
-                        _state.value = if (message.getString("type") == "screen") {
+                        val array = message.optJSONArray("lines") ?: return
+                        val lines = List(array.length()) { array.optString(it) }
+                        _state.value = if (message.optString("type") == "screen") {
                             _state.value.copy(lines = lines)
                         } else {
                             _state.value.copy(history = lines)
@@ -134,8 +135,16 @@ class TerminalSession(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, "Disconnected")
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-                lost(webSocket, if (response?.code == 401) "Token rejected - pair again" else "Connection lost")
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (response?.code == 401) {
+                    if (webSocket !== socket) return
+                    closed = true
+                    retry?.cancel()
+                    _state.value = _state.value.copy(connected = false, status = "Token rejected — pair again")
+                } else {
+                    lost(webSocket, "Connection lost")
+                }
+            }
         })
     }
 
@@ -171,7 +180,7 @@ class TerminalSession(
     }
 
     fun resumeSocket() {
-        if (closed && !_state.value.ended) {
+        if (closed && socket == null && !_state.value.ended) {
             closed = false
             connect()
         }

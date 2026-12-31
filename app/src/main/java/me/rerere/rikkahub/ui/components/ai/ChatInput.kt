@@ -152,6 +152,7 @@ fun ChatInput(
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
+    onConnectCodespace: () -> Unit = {},
 ) {
     val toaster = LocalToaster.current
     val containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -349,6 +350,11 @@ fun ChatInput(
                                         onlyIcon = true,
                                     )
                                 }
+
+                                AgentPickerButton(
+                                    pairedCodespace = settings.agentV2Config.pairedCodespaceName,
+                                    onConnectCodespace = onConnectCodespace,
+                                )
                             }
 
                             if (runningBackgroundTasks > 0) {

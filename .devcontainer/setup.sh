@@ -6,9 +6,9 @@ set -euo pipefail
 # launcher scripts supporting BOTH Custom API (xKiro / FreeModel / Custom) and AWS Bedrock.
 # SECURITY: Never writes secrets or API keys to disk, repo, or logs.
 
-echo "[RUAK AGENT] Installing system utilities (tmux, jq, curl, ttyd)..."
+echo "[RUAK AGENT] Installing system utilities (tmux, jq, curl, python3, openssl, ttyd)..."
 sudo apt-get update -qq
-sudo apt-get install -y -qq tmux jq curl ca-certificates || true
+sudo apt-get install -y -qq tmux jq curl ca-certificates python3 openssl || true
 
 # Install ttyd (private web terminal, bound to 127.0.0.1 only)
 if ! command -v ttyd >/dev/null 2>&1; then
@@ -181,7 +181,7 @@ web_search = "disabled"
 name = "Custom OpenAI-Compatible"
 base_url = "${BASE_URL}"
 env_key = "${ENV_KEY}"
-wire_api = "chat"
+wire_api = "responses"
 TOML
     echo "[ruak-codex] Launching in custom mode (base: ${BASE_URL}, model: ${MODEL}, env_key: ${ENV_KEY})"
     exec codex "$@"
@@ -220,5 +220,11 @@ export PATH="$HOME/.local/bin:$PATH"
 exec agy "$@"
 EOF
 sudo chmod +x /usr/local/bin/ruak-agy
+
+# 4. affaan-m/ECC skills, agents and hooks for all three CLIs, plus the project verify helper.
+DEVCONTAINER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sudo install -m 0755 "$DEVCONTAINER_DIR/ruak-verify.sh" /usr/local/bin/ruak-verify || \
+  echo "[RUAK AGENT] Warning: ruak-verify install failed."
+bash "$DEVCONTAINER_DIR/ecc-setup.sh" || echo "[RUAK AGENT] Warning: ECC setup incomplete (re-run: bash .devcontainer/ecc-setup.sh)."
 
 echo "[RUAK AGENT] Setup complete. All 3 launchers ready: ruak-agy, ruak-claude, ruak-codex"

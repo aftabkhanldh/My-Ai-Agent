@@ -706,6 +706,15 @@ private fun ExportedChatMessage(
                         spec?.let { ChartCard(spec = it) }
                     }
 
+                    is MessagePartBlock.ExportFileBlock -> {
+                        ChainOfThought(
+                            steps = listOf(ThinkingStep.ToolStep(block.tool)),
+                            collapsedVisibleCount = 1,
+                        ) {
+                            ExportedToolStep(tool = block.tool)
+                        }
+                    }
+
                     is MessagePartBlock.ContentBlock -> {
                         when (val part = block.part) {
                             is UIMessagePart.Text -> {

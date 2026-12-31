@@ -175,7 +175,11 @@ val dataSourceModule = module {
     }
 
     single {
-        TranslationHandler(providerManager = get(), usageRecorder = get())
+        TranslationHandler(
+            providerManager = get(),
+            usageRecorder = get(),
+            googleTranslate = me.rerere.rikkahub.data.ai.GoogleTranslateClient(get()),
+        )
     }
 
     single {

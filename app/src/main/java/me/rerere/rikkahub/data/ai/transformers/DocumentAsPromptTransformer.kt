@@ -24,7 +24,7 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                         val documents = filterIsInstance<UIMessagePart.Document>()
                         if (documents.isNotEmpty()) {
                             documents.forEach { document ->
-                                val content = readDocumentContent(document)
+                                val content = readDocumentContent(ctx, document)
                                 val path = resolveWorkspacePath(document)
                                 val pathAttr = path?.let { " path=\"$it\"" } ?: ""
                                 val prompt = """
@@ -67,26 +67,53 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
         return "/upload/${file.name}"
     }
 
-    private fun readDocumentContent(document: UIMessagePart.Document): String {
-        val file = runCatching { document.url.toUri().toFile() }.getOrNull()
+    private suspend fun readDocumentContent(
+        ctx: TransformerContext,
+        document: UIMessagePart.Document,
+    ): String {
+        val uri = runCatching { document.url.toUri() }.getOrNull()
             ?: return "[ERROR, invalid file uri: ${document.fileName}]"
-        if (!file.exists() || !file.isFile) {
+        val file = runCatching { uri.toFile() }.getOrNull()
+        val lower = document.fileName.lowercase()
+        if (file != null && (!file.exists() || !file.isFile)) {
             return "[ERROR, file not found: ${document.fileName}]"
         }
         return runCatching {
-            val lower = document.fileName.lowercase()
             when {
-                lower.endsWith(".zip") ->
-                    me.rerere.rikkahub.agentv2.ArchiveInspector.inspectZip(file.inputStream())
-                        .toPrompt("${document.fileName} (path=${file.name})")
-                lower.endsWith(".tar.gz") || lower.endsWith(".tgz") ->
-                    me.rerere.rikkahub.agentv2.ArchiveInspector.inspectTarGz(file.inputStream())
-                        .toPrompt("${document.fileName} (path=${file.name})")
-                document.mime == "application/pdf" -> parsePdfAsText(file)
-                document.mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(file)
-                document.mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(file)
-                document.mime == "application/epub+zip" -> parseEpubAsText(file)
-                else -> readTextBounded(file, 12_000)
+                lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> {
+                    val target = file ?: return "[ERROR, file not found: ${document.fileName}]"
+                    me.rerere.rikkahub.agentv2.ArchiveInspector.inspectTarGz(target.inputStream())
+                        .toPrompt("${document.fileName} (path=${target.name})")
+                }
+                document.mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" && file != null ->
+                    parsePptxAsText(file)
+                document.mime == "application/epub+zip" && file != null ->
+                    parseEpubAsText(file)
+                else -> {
+                    val readResult = me.rerere.rikkahub.data.files.UniversalFileReader.readForAgent(
+                        context = ctx.context,
+                        uri = uri,
+                        fileName = document.fileName,
+                        maxChars = 32_000,
+                    )
+                    when {
+                        readResult.content.isNotBlank() -> buildString {
+                            append(readResult.content)
+                            if (readResult.truncated) append("\n[truncated]")
+                            readResult.warning?.let { append("\n[note: $it]") }
+                        }
+                        file != null && lower.endsWith(".zip") ->
+                            me.rerere.rikkahub.agentv2.ArchiveInspector.inspectZip(file.inputStream())
+                                .toPrompt("${document.fileName} (path=${file.name})")
+                        file != null && document.mime == "application/pdf" -> parsePdfAsText(file)
+                        file != null && document.mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ->
+                            parseDocxAsText(file)
+                        file != null && readResult.warning?.startsWith("Unsupported") == true ->
+                            readTextBounded(file, 12_000)
+                        !readResult.warning.isNullOrBlank() -> "[${readResult.warning}]"
+                        else -> ""
+                    }
+                }
             }
         }.getOrElse {
             "[ERROR, failed to read file: ${document.fileName}]"

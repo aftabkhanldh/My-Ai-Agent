@@ -40,4 +40,12 @@ class RegistryTest {
             """{"items": "[{\"title\":\"Fix save\",\"status\":\"Done\"}]"}""")
         assertTrue(outcome.toString(), outcome is ArgsOutcome.Ok)
     }
+
+    @Test fun codespaceControlAcceptsAllActionsIncludingConnect() {
+        val spec = registry.getValue("codespace_control").spec
+        for (action in listOf("list", "status", "machines", "create", "start", "stop", "delete", "connect")) {
+            val outcome = ToolArgsRepair.repair(spec, """{"action":"$action","name":"demo-cs","repo":"owner/repo"}""")
+            assertTrue("$action failed: $outcome", outcome is ArgsOutcome.Ok)
+        }
+    }
 }

@@ -223,6 +223,9 @@ sealed interface MessagePartBlock {
 
     /** 成功执行的 chart_display 工具调用, 在正文中以图表卡片展示 */
     data class ChartBlock(val tool: UIMessagePart.Tool, val index: Int) : MessagePartBlock
+
+    /** Successfully executed export_file tool call rendered as an ExportDownloadCard. */
+    data class ExportFileBlock(val tool: UIMessagePart.Tool, val index: Int) : MessagePartBlock
 }
 
 /**
@@ -249,11 +252,18 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             is UIMessagePart.Tool -> {
-                if (part.isSuccessfulChartDisplay()) {
-                    flushThinkingSteps()
-                    result.add(MessagePartBlock.ChartBlock(part, index))
-                } else {
-                    currentThinkingSteps.add(ThinkingStep.ToolStep(part))
+                when {
+                    part.isSuccessfulChartDisplay() -> {
+                        flushThinkingSteps()
+                        result.add(MessagePartBlock.ChartBlock(part, index))
+                    }
+                    part.isSuccessfulExportFile() -> {
+                        flushThinkingSteps()
+                        result.add(MessagePartBlock.ExportFileBlock(part, index))
+                    }
+                    else -> {
+                        currentThinkingSteps.add(ThinkingStep.ToolStep(part))
+                    }
                 }
             }
 
@@ -283,4 +293,14 @@ private fun UIMessagePart.Tool.isSuccessfulChartDisplay(): Boolean {
     val outputText = output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
     val result = runCatching { JsonInstant.parseToJsonElement(outputText) }.getOrNull() as? JsonObject
     return (result?.get("success") as? JsonPrimitive)?.booleanOrNull == true
+}
+
+internal fun UIMessagePart.Tool.isSuccessfulExportFile(): Boolean {
+    if (toolName != "export_file" || !isExecuted) return false
+    val outputText = output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }.trim()
+    val obj = runCatching { JsonInstant.parseToJsonElement(outputText) }.getOrNull() as? JsonObject
+    if (obj != null) {
+        return (obj["status"] as? JsonPrimitive)?.content == "success"
+    }
+    return outputText.startsWith("Saved:")
 }

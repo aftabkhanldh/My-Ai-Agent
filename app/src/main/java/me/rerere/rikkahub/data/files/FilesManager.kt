@@ -184,9 +184,31 @@ class FilesManager(
                         is UIMessagePart.Image -> {
                             if (part.url.startsWith("data:image")) {
                                 val sourceByteArray = Base64.decode(part.url.substringAfter("base64,").toByteArray())
-                                val bitmap = BitmapFactory.decodeByteArray(sourceByteArray, 0, sourceByteArray.size)
-                                val byteArray = FileUtils.compressBitmapToPng(bitmap)
-                                val urls = createChatFilesByByteArrays(listOf(byteArray))
+                                val temp = File.createTempFile("b64img_", ".bin", context.cacheDir)
+                                val (byteArray, mimeType, displayName) = try {
+                                    temp.writeBytes(sourceByteArray)
+                                    val compressed = SafeImageCompressor.compressForVision(
+                                        context = context,
+                                        uri = temp.toUri(),
+                                    )
+                                    Triple(compressed.bytes, compressed.mimeType, "image.jpg")
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "SafeImageCompressor fallback for base64 image: ${e.message}")
+                                    val bitmap = BitmapFactory.decodeByteArray(sourceByteArray, 0, sourceByteArray.size)
+                                        ?: return@map part
+                                    try {
+                                        Triple(FileUtils.compressBitmapToPng(bitmap), "image/png", "image.png")
+                                    } finally {
+                                        bitmap.recycle()
+                                    }
+                                } finally {
+                                    temp.delete()
+                                }
+                                val urls = createChatFilesByByteArrays(
+                                    byteArrays = listOf(byteArray),
+                                    displayName = displayName,
+                                    mimeType = mimeType,
+                                )
                                 Log.i(
                                     TAG,
                                     "convertBase64ImagePartToLocalFile: convert base64 img to ${urls.joinToString(", ")}"

@@ -62,6 +62,8 @@ import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -418,6 +420,34 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ChartBlock -> key(block.index) {
                 val spec = remember(block.tool.input) { ChartSpec.fromJson(block.tool.inputAsJson()) }
                 spec?.let { ChartCard(spec = it) }
+            }
+
+            is MessagePartBlock.ExportFileBlock -> key(block.index) {
+                val outputText = block.tool.output.filterIsInstance<UIMessagePart.Text>()
+                    .joinToString("\n") { it.text }.trim()
+                val obj = remember(outputText) {
+                    runCatching { JsonInstant.parseToJsonElement(outputText).jsonObject }.getOrNull()
+                }
+                val argsObj = remember(block.tool.input) {
+                    runCatching { block.tool.inputAsJson().jsonObject }.getOrNull()
+                }
+                val fallbackLocation = outputText.removePrefix("Saved:").trim()
+                val fileName = (obj?.get("file_name") as? JsonPrimitive)?.contentOrNull
+                    ?: (argsObj?.get("filename") as? JsonPrimitive)?.contentOrNull
+                    ?: fallbackLocation.substringAfterLast('/')
+                val savedLocation = (obj?.get("saved_location") as? JsonPrimitive)?.contentOrNull
+                    ?: fallbackLocation
+                val contentUri = (obj?.get("content_uri") as? JsonPrimitive)?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
+                val filePath = (obj?.get("file_path") as? JsonPrimitive)?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?: fallbackLocation.takeIf { it.startsWith("/") }
+                me.rerere.rikkahub.ui.components.ai.ExportDownloadCard(
+                    fileName = fileName.ifBlank { "ruak_export" },
+                    savedLocation = savedLocation.ifBlank { "Downloads/RUAK/$fileName" },
+                    contentUri = contentUri,
+                    filePath = filePath,
+                )
             }
 
             is MessagePartBlock.ContentBlock -> key(block.index) {

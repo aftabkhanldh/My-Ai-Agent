@@ -17,6 +17,17 @@ val TranslationLanguages: List<Locale> = listOf(
     Locale.GERMAN,
     Locale.ITALIAN,
     Locale.forLanguageTag("es-ES"),
+    Locale.forLanguageTag("hi-IN"),
+    Locale.forLanguageTag("hi-Latn"),
+    Locale.forLanguageTag("bn-IN"),
+    Locale.forLanguageTag("mr-IN"),
+    Locale.forLanguageTag("te-IN"),
+    Locale.forLanguageTag("ta-IN"),
+    Locale.forLanguageTag("gu-IN"),
+    Locale.forLanguageTag("kn-IN"),
+    Locale.forLanguageTag("ml-IN"),
+    Locale.forLanguageTag("pa-IN"),
+    Locale.forLanguageTag("ur-IN"),
 )
 
 // 带国旗 emoji 的语言名，Locale.displayName 拿不到 emoji
@@ -31,5 +42,6 @@ fun translationLanguageName(locale: Locale): String = when (locale) {
     Locale.GERMAN -> stringResource(R.string.language_german)
     Locale.ITALIAN -> stringResource(R.string.language_italian)
     Locale.forLanguageTag("es-ES") -> stringResource(R.string.language_spanish)
+    Locale.forLanguageTag("hi-Latn") -> "Hinglish"
     else -> locale.getDisplayLanguage(LocalLocale.current.platformLocale)
 }

@@ -1,60 +1,67 @@
 {
-  "name": "RUAK AGENT Cloud Lab",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
-  "features": {
-    "ghcr.io/devcontainers/features/node:1": {
-      "version": "22"
+    "name": "RUAK AGENT Cloud Lab",
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+    "features": {
+        "ghcr.io/devcontainers/features/node:1": {
+            "version": "22"
+        },
+        "ghcr.io/devcontainers/features/github-cli:1": {},
+        "ghcr.io/devcontainers/features/sshd:1": {
+            "version": "latest"
+        }
     },
-    "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/devcontainers/features/sshd:1": {
-      "version": "latest"
-    }
-  },
-  "forwardPorts": [7681],
-  "portsAttributes": {
-    "7681": {
-      "label": "RUAK AGENT Private Web Terminal (ttyd)",
-      "onAutoForward": "silent",
-      "visibility": "private",
-      "requireLocalPort": false
-    }
-  },
-  "secrets": {
-    "XKIRO_API_KEY": {
-      "description": "xKiro API key for Claude Code & Codex custom mode (never commit to repo)"
+    "forwardPorts": [
+        7681,
+        8787
+    ],
+    "portsAttributes": {
+        "7681": {
+            "label": "RUAK AGENT Private Web Terminal (ttyd)",
+            "onAutoForward": "silent",
+            "visibility": "private",
+            "requireLocalPort": false
+        },
+        "8787": {
+            "label": "RUAK Bridge",
+            "onAutoForward": "silent"
+        }
     },
-    "CUSTOM_ANTHROPIC_API_KEY": {
-      "description": "Optional custom Anthropic-compatible API key for ruak-claude --custom"
+    "secrets": {
+        "XKIRO_API_KEY": {
+            "description": "xKiro API key for Claude Code & Codex custom mode (never commit to repo)"
+        },
+        "CUSTOM_ANTHROPIC_API_KEY": {
+            "description": "Optional custom Anthropic-compatible API key for ruak-claude --custom"
+        },
+        "CUSTOM_ANTHROPIC_BASE_URL": {
+            "description": "Optional Anthropic-compatible base URL (default: https://api.xkiro.com)"
+        },
+        "CUSTOM_CLAUDE_MODEL": {
+            "description": "Optional model ID for ruak-claude --custom (default: qwen/qwen3.8-max:free)"
+        },
+        "CUSTOM_OPENAI_API_KEY": {
+            "description": "Optional custom OpenAI-compatible API key for ruak-codex --custom"
+        },
+        "CUSTOM_OPENAI_BASE_URL": {
+            "description": "Optional OpenAI-compatible base URL (default: https://api.xkiro.com/v1)"
+        },
+        "CUSTOM_CODEX_MODEL": {
+            "description": "Optional model ID for ruak-codex --custom (default: qwen/qwen3.8-max:free)"
+        },
+        "AWS_BEARER_TOKEN_BEDROCK": {
+            "description": "Amazon Bedrock API key for Claude Code and Codex CLI --bedrock mode (never commit to repo)"
+        },
+        "AWS_REGION": {
+            "description": "AWS Region where your Bedrock models are enabled (e.g. us-east-1 or us-east-2)"
+        },
+        "ANTHROPIC_MODEL": {
+            "description": "Optional Claude Code Bedrock model/inference profile ID (e.g. us.anthropic.claude-sonnet-4-6)"
+        },
+        "CODEX_BEDROCK_MODEL": {
+            "description": "Optional Codex Bedrock Runtime inference profile ID (default: global.openai.gpt-6-sol)"
+        }
     },
-    "CUSTOM_ANTHROPIC_BASE_URL": {
-      "description": "Optional Anthropic-compatible base URL (default: https://api.xkiro.com)"
-    },
-    "CUSTOM_CLAUDE_MODEL": {
-      "description": "Optional model ID for ruak-claude --custom (default: qwen/qwen3.8-max:free)"
-    },
-    "CUSTOM_OPENAI_API_KEY": {
-      "description": "Optional custom OpenAI-compatible API key for ruak-codex --custom"
-    },
-    "CUSTOM_OPENAI_BASE_URL": {
-      "description": "Optional OpenAI-compatible base URL (default: https://api.xkiro.com/v1)"
-    },
-    "CUSTOM_CODEX_MODEL": {
-      "description": "Optional model ID for ruak-codex --custom (default: qwen/qwen3.8-max:free)"
-    },
-    "AWS_BEARER_TOKEN_BEDROCK": {
-      "description": "Amazon Bedrock API key for Claude Code and Codex CLI --bedrock mode (never commit to repo)"
-    },
-    "AWS_REGION": {
-      "description": "AWS Region where your Bedrock models are enabled (e.g. us-east-1 or us-east-2)"
-    },
-    "ANTHROPIC_MODEL": {
-      "description": "Optional Claude Code Bedrock model/inference profile ID (e.g. us.anthropic.claude-sonnet-4-6)"
-    },
-    "CODEX_BEDROCK_MODEL": {
-      "description": "Optional Codex Bedrock Runtime inference profile ID (default: global.openai.gpt-6-sol)"
-    }
-  },
-  "postCreateCommand": "bash .devcontainer/setup.sh",
-  "postStartCommand": "bash .devcontainer/start-terminal.sh",
-  "remoteUser": "vscode"
+    "postCreateCommand": "bash .devcontainer/setup.sh",
+    "postStartCommand": "bash .devcontainer/start-terminal.sh; bash .ruak/bridge/setup_ruak_bridge.sh start",
+    "remoteUser": "vscode"
 }
