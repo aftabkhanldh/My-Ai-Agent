@@ -90,10 +90,10 @@ private val SAFE_MODEL = Regex("[A-Za-z0-9._:/-]*")
 private val SAFE_REGION = Regex("[a-z]{2}(-gov)?-[a-z]+-[0-9]")
 
 internal fun validateApiConfig(config: AgentApiConfig): String? = when {
-    config.bedrock && !SAFE_REGION.matches(config.region) -> "AWS region गलत है (जैसे us-east-1)"
-    !config.bedrock && !SAFE_URL.matches(config.baseUrl) -> "Base URL https:// से शुरू होनी चाहिए"
-    config.apiKey.isBlank() -> "API key खाली है"
-    !SAFE_MODEL.matches(config.model) -> "Model name में गलत character है"
+    config.bedrock && !SAFE_REGION.matches(config.region) -> "Invalid AWS region (e.g. us-east-1)"
+    !config.bedrock && !SAFE_URL.matches(config.baseUrl) -> "Base URL must start with https://"
+    config.apiKey.isBlank() -> "API key is empty"
+    !SAFE_MODEL.matches(config.model) -> "Model name contains invalid characters"
     else -> null
 }
 
@@ -175,7 +175,7 @@ internal fun agentScript(
             val noSandbox = if (autoRun) {
                 "SANDBOX=danger-full-access"
             } else {
-                "echo 'इस Codespace में Codex का sandbox नहीं चलता। Agent menu में Auto-run commands चालू करो।' >&2; exit 1"
+                "echo 'Codex sandbox cannot run in this Codespace. Enable Auto-run commands in the Agent menu.' >&2; exit 1"
             }
             val sandbox = if (autoRun) "workspace-write" else "read-only"
             listOf(

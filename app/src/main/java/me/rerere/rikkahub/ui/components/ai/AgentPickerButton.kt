@@ -21,7 +21,10 @@ import org.koin.compose.koinInject
 
 /** Switches who answers in this chat. CLI agents need a paired Codespace. */
 @Composable
-fun AgentPickerButton(pairedCodespace: String) {
+fun AgentPickerButton(
+    pairedCodespace: String,
+    onConnectCodespace: () -> Unit = {},
+) {
     val context = LocalContext.current
     val bridge: BridgeSessionManager = koinInject()
     val bridgeState by bridge.state.collectAsStateWithLifecycle()
@@ -45,7 +48,13 @@ fun AgentPickerButton(pairedCodespace: String) {
                 )
             }
             if (!available) {
-                DropdownMenuItem(text = { Text("पहले Codespace connect करो") }, enabled = false, onClick = {})
+                DropdownMenuItem(
+                    text = { Text("Connect Codespace") },
+                    onClick = {
+                        expanded = false
+                        onConnectCodespace()
+                    },
+                )
             }
             HorizontalDivider()
             DropdownMenuItem(

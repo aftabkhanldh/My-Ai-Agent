@@ -118,7 +118,7 @@ object AgentWorkspaceStore {
                         if (msg.isRunning) {
                             msg.copy(
                                 isRunning = false,
-                                text = msg.text.ifBlank { "${agent.label}: रोक दिया।" },
+                                text = msg.text.ifBlank { "${agent.label}: Stopped." },
                             )
                         } else {
                             msg
@@ -250,7 +250,7 @@ object AgentWorkspaceStore {
                         messages = current.messages.map { msg ->
                             if (msg.id == assistantMsgId) {
                                 msg.copy(
-                                    text = msg.text.ifBlank { "${agent.label}: रोक दिया।" },
+                                    text = msg.text.ifBlank { "${agent.label}: Stopped." },
                                     isRunning = false,
                                 )
                             } else {

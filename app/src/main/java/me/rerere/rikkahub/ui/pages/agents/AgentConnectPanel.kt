@@ -120,12 +120,12 @@ fun AgentConnectPanel(
                 waiting = false
                 webViewAuthUrl = null
                 signedIn = exit == 0
-                message = if (exit == 0) "Sign-in हो गया" else progress.output.takeLast(600)
+                message = if (exit == 0) "Signed in" else progress.output.takeLast(600)
             }
             if (waiting && ++tries > 300) {
                 waiting = false
                 webViewAuthUrl = null
-                message = "Sign-in का समय खत्म हो गया। दोबारा करो।"
+                message = "Sign-in timed out. Please try again."
             }
             delay(2000)
         }
@@ -141,7 +141,7 @@ fun AgentConnectPanel(
                     webViewAuthUrl = null
                     attempt {
                         bridge.submitAgentLoginCode(agent, capturedValue)
-                        message = "Code/URL भेज दिया — verification चल रहा है…"
+                        message = "Code submitted — verifying…"
                     }
                 }
             } else {
@@ -160,7 +160,7 @@ fun AgentConnectPanel(
             Text(agent.label, style = MaterialTheme.typography.titleMedium)
             if (!connected) {
                 Button(onClick = onConnectCodespace, modifier = Modifier.fillMaxWidth()) {
-                    Text("Codespace connect करो")
+                    Text("Connect Codespace")
                 }
             } else {
                 if (signedIn == true) Text("✓ Signed in", color = MaterialTheme.colorScheme.primary)
@@ -178,7 +178,7 @@ fun AgentConnectPanel(
                     enabled = !busy && !waiting,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (signedIn == true) "दोबारा Sign in" else "Sign in")
+                    Text(if (signedIn == true) "Re-sign in" else "Sign in")
                 }
                 if (busy || waiting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 progress.url?.let { url ->
@@ -191,7 +191,7 @@ fun AgentConnectPanel(
                 }
                 if (waiting && progress.userCode != null) {
                     Text(
-                        "Browser में यह code डालो (copy हो चुका है): ${progress.userCode}",
+                        "Enter this code in the browser (copied): ${progress.userCode}",
                         style = MaterialTheme.typography.titleSmall,
                     )
                 }
@@ -199,15 +199,7 @@ fun AgentConnectPanel(
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it },
-                        label = {
-                            Text(
-                                if (agent == ChatAgent.ANTIGRAVITY) {
-                                    "Code ya full http://localhost:... URL"
-                                } else {
-                                    "Browser से मिला code ya redirect URL"
-                                },
-                            )
-                        },
+                        label = { Text("Paste Code / Callback URL") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -215,7 +207,7 @@ fun AgentConnectPanel(
                         onClick = { attempt { bridge.submitAgentLoginCode(agent, code) } },
                         enabled = code.isNotBlank() && !busy,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Code / URL भेजो") }
+                    ) { Text("Submit Code") }
                 }
                 OutlinedButton(
                     onClick = {
@@ -226,7 +218,7 @@ fun AgentConnectPanel(
                         onOpenChat()
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Home Chat में खोलो") }
+                ) { Text("Open Chat") }
             }
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (agent != ChatAgent.ANTIGRAVITY) ApiSettings(agent)
@@ -297,7 +289,7 @@ private fun ApiSettings(agent: ChatAgent) {
             onClick = {
                 val error = validateApiConfig(config)
                 if (error == null) ChatAgentStore.saveApiConfig(context, agent, config)
-                status = error ?: "Save हो गया"
+                status = error ?: "Saved"
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Save") }
@@ -305,9 +297,9 @@ private fun ApiSettings(agent: ChatAgent) {
             onClick = {
                 config = AgentApiConfig()
                 ChatAgentStore.saveApiConfig(context, agent, config)
-                status = "हटा दिया"
+                status = "Cleared"
             },
-        ) { Text("API हटाओ, account login use करो") }
+        ) { Text("Clear API & Use Account Login") }
         status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }

@@ -123,7 +123,6 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.RuakScaffold
-import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.writeClipboardText
 import me.rerere.ui.toast.ToastType
 import org.koin.compose.koinInject
@@ -597,9 +596,25 @@ fun AgentsPage() {
                     agent = activeAgent,
                     pairedCodespace = pairedCodespace,
                     onConnectCodespace = {
-                        showAgentSheet = false
-                        if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
-                        else navController.navigate(Screen.CodespacePanel)
+                        if (pairedCodespace.isNotBlank()) {
+                            scope.launch {
+                                toaster.show("Connecting to $pairedCodespace…", type = ToastType.Info)
+                                bridgeManager.connectPaired(codespaceName = pairedCodespace)
+                                    .onSuccess {
+                                        showAgentSheet = false
+                                        toaster.show("Connected to $pairedCodespace", type = ToastType.Success)
+                                    }
+                                    .onFailure { err ->
+                                        errorMessage = err.message ?: "Failed to connect bridge"
+                                        showAgentSheet = false
+                                        showCodespacesSheet = true
+                                    }
+                            }
+                        } else {
+                            showAgentSheet = false
+                            if (!config.isConnected) navController.navigate(Screen.SettingGitHub)
+                            else showCodespacesSheet = true
+                        }
                     },
                     onOpenChat = {
                         showAgentSheet = false
@@ -667,6 +682,24 @@ fun AgentsPage() {
                             }
                         }
                     } else {
+                        if (bridgeState.busy && bridgeState.status.isNotBlank()) {
+                            formItem {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        text = bridgeState.status,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                         errorMessage?.let { err ->
                             formItem {
                                 Surface(
@@ -728,6 +761,7 @@ fun AgentsPage() {
                                         onStart = {
                                             scope.launch {
                                                 actionBusyName = cs.name
+                                                errorMessage = null
                                                 codespacesClient.startCodespace(config, cs.name)
                                                     .onSuccess { updated ->
                                                         codespaces = codespaces.map { if (it.name == updated.name) updated else it }
@@ -740,8 +774,10 @@ fun AgentsPage() {
                                         onStop = {
                                             scope.launch {
                                                 actionBusyName = cs.name
+                                                errorMessage = null
                                                 codespacesClient.stopCodespace(config, cs.name)
                                                     .onSuccess { updated ->
+                                                        if (bridgeState.codespaceName == cs.name) bridgeManager.disconnect()
                                                         codespaces = codespaces.map { if (it.name == updated.name) updated else it }
                                                         toaster.show("Stopping ${cs.displayName} to save free hours…", type = ToastType.Info)
                                                     }
@@ -749,15 +785,39 @@ fun AgentsPage() {
                                                 actionBusyName = null
                                             }
                                         },
-                                        onOpenWeb = {
-                                            if (cs.webUrl.isNotBlank()) context.openUrl(cs.webUrl)
+                                        onConnectPanel = {
+                                            scope.launch {
+                                                actionBusyName = cs.name
+                                                errorMessage = null
+                                                bridgeManager.connectPaired(
+                                                    codespaceName = cs.name,
+                                                    repoFullName = cs.repositoryFullName,
+                                                    branch = cs.branch,
+                                                ).onSuccess {
+                                                    showCodespacesSheet = false
+                                                    navController.navigate(Screen.CodespacePanel)
+                                                    toaster.show("Connected to ${cs.displayName}", type = ToastType.Success)
+                                                }.onFailure { err ->
+                                                    errorMessage = err.message ?: "Failed to connect bridge for ${cs.displayName}"
+                                                }
+                                                actionBusyName = null
+                                            }
                                         },
-                                        onOpenPrivateTerminal = {
-                                            val url = cs.privateWebTerminalUrl()
-                                            if (url != null) {
-                                                context.openUrl(url)
-                                            } else {
-                                                toaster.show("Start the Codespace first", type = ToastType.Info)
+                                        onConnectAgents = {
+                                            scope.launch {
+                                                actionBusyName = cs.name
+                                                errorMessage = null
+                                                bridgeManager.connectPaired(
+                                                    codespaceName = cs.name,
+                                                    repoFullName = cs.repositoryFullName,
+                                                    branch = cs.branch,
+                                                ).onSuccess {
+                                                    showCodespacesSheet = false
+                                                    toaster.show("Connected ${cs.displayName} — Agents ready", type = ToastType.Success)
+                                                }.onFailure { err ->
+                                                    errorMessage = err.message ?: "Failed to connect bridge for ${cs.displayName}"
+                                                }
+                                                actionBusyName = null
                                             }
                                         },
                                         onDelete = { deleteTarget = cs },
@@ -1190,8 +1250,8 @@ private fun CodespaceCardRow(
     busy: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
-    onOpenWeb: () -> Unit,
-    onOpenPrivateTerminal: () -> Unit,
+    onConnectPanel: () -> Unit,
+    onConnectAgents: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val stateColor = when {
@@ -1254,13 +1314,17 @@ private fun CodespaceCardRow(
                     Text("Start")
                 }
             } else if (cs.isAvailable) {
-                Button(onClick = onOpenPrivateTerminal, enabled = !busy) {
-                    Icon(HugeIcons.ComputerTerminal01, contentDescription = null, modifier = Modifier.size(16.dp))
+                Button(onClick = onConnectPanel, enabled = !busy) {
+                    if (busy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(HugeIcons.ComputerTerminal01, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
                     Spacer(Modifier.width(6.dp))
                     Text("Native Panel")
                 }
-                FilledTonalButton(onClick = onOpenWeb, enabled = !busy) {
-                    Icon(HugeIcons.Earth, contentDescription = null, modifier = Modifier.size(16.dp))
+                FilledTonalButton(onClick = onConnectAgents, enabled = !busy) {
+                    Icon(HugeIcons.Sparkles, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("CLI Agents")
                 }
@@ -1270,8 +1334,12 @@ private fun CodespaceCardRow(
                     Text("Stop")
                 }
             } else {
-                OutlinedButton(onClick = onOpenWeb) {
-                    Icon(HugeIcons.Earth, contentDescription = null, modifier = Modifier.size(16.dp))
+                OutlinedButton(onClick = onConnectPanel, enabled = !busy) {
+                    if (busy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
                     Spacer(Modifier.width(6.dp))
                     Text("Native Panel")
                 }

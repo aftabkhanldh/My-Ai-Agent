@@ -523,7 +523,7 @@ private fun ChatPageContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -531,11 +531,12 @@ private fun ChatPageContent(
                             onClick = { navController.navigate(Screen.CodespacePanel) },
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
                             color = v2PillColor,
+                            tonalElevation = 1.dp,
                         ) {
                             Text(
                                 text = "Codespace",
                                 style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                         Surface(
@@ -553,12 +554,13 @@ private fun ChatPageContent(
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
                             color = if (liveEngine != null) Color(0xFFE0A526).copy(alpha = 0.25f)
                             else v2PillColor,
+                            tonalElevation = 1.dp,
                         ) {
                             Text(
                                 text = if (liveEngine != null) "Live ON" else "Live",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (liveEngine != null) Color(0xFFE0A526) else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                     }
@@ -873,6 +875,10 @@ private fun ChatPageContent(
                     onUpdateAssistant = vm::updateAssistant,
                     onMoreClick = {
                         showFilesSheet = true
+                    },
+                    onConnectCodespace = {
+                        if (!githubRepo.isNullOrBlank()) showGitHubCodespaceSheet = true
+                        else navController.navigate(Screen.CodespacePanel)
                     },
                 )
                 }

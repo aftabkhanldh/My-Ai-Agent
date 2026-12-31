@@ -52,7 +52,7 @@ private suspend fun BridgeClient.shell(script: String, stdin: String? = null): J
 )
 
 private suspend fun BridgeSessionManager.requireClient() = getOrRestoreClient()
-    ?: error("पहले Codespace connect करो।")
+    ?: error("Connect a Codespace first.")
 
 /** True when the CLI says it is already signed in; Antigravity check is best-effort. */
 suspend fun BridgeSessionManager.agentSignedIn(agent: ChatAgent): Boolean? {
@@ -92,7 +92,7 @@ private val QUERY_STATE_REGEX = Regex("""[?&]state=([^&#\s]+)""")
  */
 internal fun normalizeAgentLoginInput(agent: ChatAgent, raw: String): String {
     val clean = raw.replace(Regex("[\\r\\n]+"), "").trim()
-    require(clean.isNotEmpty()) { "Code ya redirect URL khali hai." }
+    require(clean.isNotEmpty()) { "Code or callback URL is empty." }
     val isUrl = clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)
     if (!isUrl) return clean
     if (agent == ChatAgent.ANTIGRAVITY) return clean
@@ -121,13 +121,13 @@ suspend fun BridgeSessionManager.startAgentLogin(agent: ChatAgent) {
         """.trimIndent()
     )
     check(result.optInt("exit_code", -1) == 0) {
-        "Sign-in शुरू नहीं हुआ: " + result.optString("stderr").takeLast(600)
+        "Failed to start sign-in: " + result.optString("stderr").takeLast(600)
     }
 }
 
 suspend fun BridgeSessionManager.pollAgentLogin(agent: ChatAgent): LoginProgress {
     val result = requireClient().shell("tmux capture-pane -p -J -S -200 -t ${sessionName(agent)}")
-    check(result.optInt("exit_code", -1) == 0) { "Sign-in session बंद हो गया। दोबारा Sign in दबाओ।" }
+    check(result.optInt("exit_code", -1) == 0) { "Sign-in session closed. Tap Sign in again." }
     return parseLoginProgress(agent, result.optString("stdout"))
 }
 

@@ -167,7 +167,7 @@ suspend fun BridgeClient.startJob(jobId: String, script: String, input: String, 
     env?.let { body.put("env", it) }
     val response = post("/api/exec", body)
     check(response.optInt("exit_code", -1) == 0) {
-        "Command शुरू नहीं हुआ: " + response.optString("stderr").takeLast(600)
+        "Failed to start command: " + response.optString("stderr").takeLast(600)
     }
 }
 
@@ -176,7 +176,7 @@ suspend fun BridgeClient.jobStatus(jobId: String, agentOutput: Boolean): JobStat
     val mode = if (agentOutput) "agent" else "raw"
     val response = post("/api/exec", execBody("python3 -I - $jobId $mode").put("stdin", JOB_POLL_PY).put("timeout_s", 60))
     val json = runCatching { JSONObject(response.optString("stdout")) }.getOrNull()
-        ?: error("Job status नहीं मिला: " + response.optString("stderr").takeLast(600))
+        ?: error("Could not read job status: " + response.optString("stderr").takeLast(600))
     return parseJobStatus(json)
 }
 
@@ -227,14 +227,14 @@ internal fun isMissingSession(status: JobStatus) =
 internal fun replyFrom(agent: ChatAgent, status: JobStatus): AgentReply {
     if (status.text.isNotBlank()) {
         val hint = if (status.error.isNotBlank() && SIGNED_OUT.containsMatchIn(status.text)) {
-            "\n\nAgents टैब में ${agent.label} का Sign in करो।"
+            "\n\nPlease sign in to ${agent.label} in the Agents tab."
         } else ""
         return AgentReply((if (status.error.isNotBlank()) "Error: " else "") + status.text + hint, status.sessionId)
     }
     val details = (status.error + "\n" + status.stderr).trim().takeLast(2000)
     val reason = when {
-        !status.done -> "30 मिनट में पूरा नहीं हुआ, रोक दिया"
-        SIGNED_OUT.containsMatchIn(details) -> "Sign in नहीं है — Agents टैब में Sign in करो"
+        !status.done -> "Timed out after 30 minutes and was stopped"
+        SIGNED_OUT.containsMatchIn(details) -> "Not signed in — open the Agents tab to sign in"
         else -> "exit ${status.exitCode}"
     }
     error("${agent.label}: $reason\n$details")
@@ -250,10 +250,10 @@ suspend fun BridgeSessionManager.runAgentTurn(
     onProgress: (List<String>) -> Unit = {},
 ): AgentReply {
     val client = getOrRestoreClient()
-        ?: error("Codespace connected नहीं है। पहले Codespace panel से connect करो।")
+        ?: error("Codespace is not connected. Connect it from the Codespace panel first.")
     if (!agentTurnMutex.tryLock()) {
         val current = activeTurnAgent.value?.label ?: "another CLI agent"
-        error("Codespace busy है: $current अभी चल रहा है। पूरा होने दो या पहले Stop दबाओ।")
+        error("Codespace is busy: $current is currently running. Wait for it to finish or tap Stop first.")
     }
     setActiveTurnAgent(agent)
     try {
