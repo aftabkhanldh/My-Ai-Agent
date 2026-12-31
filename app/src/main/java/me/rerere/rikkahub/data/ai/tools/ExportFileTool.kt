@@ -89,7 +89,7 @@ fun createExportFileTool(context: Context): Tool = Tool(
                 }
                 buildJsonObject {
                     put("status", "success")
-                    put("file_name", name)
+                    put("file_name", saved.location.substringAfterLast('/').ifBlank { name })
                     put("saved_location", saved.location)
                     saved.contentUri?.let { put("content_uri", it) }
                     saved.filePath?.let { put("file_path", it) }
@@ -106,8 +106,9 @@ private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive
 internal fun safeExportName(raw: String): String =
     raw.substringAfterLast('/').substringAfterLast('\\')
         .replace(Regex("[\\x00-\\x1f:*?\"<>|]"), "_")
-        .trim().trimStart('.')
+        .trim()
         .takeLast(120)
+        .trimStart('.')
         .ifBlank { "ruak_export.txt" }
 
 internal fun safeZipPath(raw: String): String? {
@@ -138,12 +139,17 @@ private fun writeToDownloads(context: Context, name: String, write: (OutputStrea
         try {
             resolver.openOutputStream(uri)?.use(write) ?: error("Could not open the download file")
             resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            throw e
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
         }
+        val actualName = runCatching {
+            resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: name
         return SavedExport(
-            location = "Downloads/$EXPORT_DIR/$name",
+            location = "Downloads/$EXPORT_DIR/$actualName",
             contentUri = uri.toString(),
         )
     }
@@ -152,7 +158,12 @@ private fun writeToDownloads(context: Context, name: String, write: (OutputStrea
     val file = File(dir, name).let { first ->
         if (!first.exists()) first else File(dir, "${System.currentTimeMillis()}_$name")
     }
-    file.outputStream().use(write)
+    try {
+        file.outputStream().use(write)
+    } catch (t: Throwable) {
+        runCatching { file.delete() }
+        throw t
+    }
     return SavedExport(
         location = file.absolutePath,
         filePath = file.absolutePath,

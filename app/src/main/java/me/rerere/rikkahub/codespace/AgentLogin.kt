@@ -17,12 +17,20 @@ private val LOGIN_URL = Regex("""https://[^\s"'<>]+""")
 private val DEVICE_CODE = Regex("""\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b""")
 private val EXIT_MARK = Regex("""RUAK_EXIT:(\d+)""")
 
-internal fun parseLoginProgress(agent: ChatAgent, output: String) = LoginProgress(
-    url = LOGIN_URL.find(output)?.value?.trimEnd('.', ',', ')'),
-    userCode = if (agent == ChatAgent.CODEX) DEVICE_CODE.find(output)?.value else null,
-    exitCode = EXIT_MARK.find(output)?.groupValues?.get(1)?.toIntOrNull(),
-    output = output,
-)
+private val AUTH_HOST_HINT = Regex("""(accounts\.google\.com|claude\.ai|anthropic\.com|auth\.openai\.com|openai\.com|github\.com/login)""", RegexOption.IGNORE_CASE)
+
+internal fun parseLoginProgress(agent: ChatAgent, output: String): LoginProgress {
+    val urls = LOGIN_URL.findAll(output)
+        .map { it.value.trimEnd('.', ',', ')', ']', ';') }
+        .toList()
+    val pickedUrl = urls.lastOrNull { AUTH_HOST_HINT.containsMatchIn(it) } ?: urls.lastOrNull()
+    return LoginProgress(
+        url = pickedUrl,
+        userCode = if (agent == ChatAgent.CODEX) DEVICE_CODE.find(output)?.value else null,
+        exitCode = EXIT_MARK.find(output)?.groupValues?.get(1)?.toIntOrNull(),
+        output = output,
+    )
+}
 
 private fun installCommand(agent: ChatAgent) = when (agent) {
     ChatAgent.CLAUDE_CODE ->
@@ -134,8 +142,11 @@ suspend fun BridgeSessionManager.pollAgentLogin(agent: ChatAgent): LoginProgress
 suspend fun BridgeSessionManager.submitAgentLoginCode(agent: ChatAgent, code: String) {
     val normalized = normalizeAgentLoginInput(agent, code)
     val name = sessionName(agent)
-    requireClient().shell(
+    val result = requireClient().shell(
         "IFS= read -r code\ntmux send-keys -t $name -l -- \"\$code\"\nsleep 1\ntmux send-keys -t $name Enter",
         stdin = normalized + "\n",
     )
+    check(result.optInt("exit_code", -1) == 0) {
+        "Sign-in session closed. Tap Sign in again."
+    }
 }

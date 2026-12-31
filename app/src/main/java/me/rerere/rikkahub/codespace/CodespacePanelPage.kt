@@ -113,33 +113,54 @@ fun CodespacePanelPage() {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true
-            val file = withContext(Dispatchers.IO) {
-                var name = "upload.bin"
-                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
-                            ?.let { name = c.getString(it) ?: name }
-                    }
-                }
-                val safe = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val out = File(context.cacheDir, "cs_up_$safe")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    out.outputStream().use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            output.write(buf, 0, n)
+            errorMsg = null
+            var tempFile: File? = null
+            try {
+                val (file, safe) = withContext(Dispatchers.IO) {
+                    var name = "upload.bin"
+                    context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
+                                ?.let { name = c.getString(it) ?: name }
                         }
                     }
+                    val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        .ifBlank { "upload.bin" }
+                    val out = File(context.cacheDir, "cs_up_${System.currentTimeMillis()}_$safeName")
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: error("Could not open selected file.")
+                    val maxBytes = 200L * 1024L * 1024L
+                    var total = 0L
+                    input.use { src ->
+                        out.outputStream().use { dst ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                val n = src.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > maxBytes) {
+                                    out.delete()
+                                    error("File exceeds 200 MB upload limit.")
+                                }
+                                dst.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    out to safeName
                 }
-                out to safe
+                tempFile = file
+                bridgeManager.uploadLocalFile(file, safe).fold(
+                    onSuccess = { Toast.makeText(context, it.summary, Toast.LENGTH_LONG).show() },
+                    onFailure = { errorMsg = it.message },
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMsg = e.message ?: "Upload failed."
+            } finally {
+                tempFile?.delete()
+                busy = false
             }
-            bridgeManager.uploadLocalFile(file.first, file.second).fold(
-                onSuccess = { Toast.makeText(context, it.summary, Toast.LENGTH_LONG).show() },
-                onFailure = { errorMsg = it.message },
-            )
-            busy = false
         }
     }
 
@@ -480,8 +501,15 @@ fun CodespacePanelPage() {
                                                 scope.launch {
                                                     val client = bridgeState.client ?: return@launch
                                                     runCatching {
-                                                        client.post("/api/term/send", JSONObject().put("session", "main").put("text", a.installCmd).put("enter", true))
-                                                        navController.navigate(Screen.NativeTerminal("main", agentMode = false))
+                                                        val res = client.post(
+                                                            "/api/agents/launch",
+                                                            JSONObject()
+                                                                .put("agent", "custom")
+                                                                .put("session", "install-${a.id}")
+                                                                .put("command", a.installCmd),
+                                                        )
+                                                        val sess = res.optString("session").ifBlank { "install-${a.id}" }
+                                                        navController.navigate(Screen.NativeTerminal(sess, agentMode = false))
                                                     }.onFailure { errorMsg = it.message }
                                                 }
                                             }
@@ -516,7 +544,8 @@ fun CodespacePanelPage() {
                                         treePath = entry.trimEnd('/')
                                         scope.launch { refreshBridgeData() }
                                     } else {
-                                        scope.launch { loadFilePage(entry, 1) }
+                                        val cleanPath = entry.replace(Regex("""\s+\(\d+b\)$"""), "")
+                                        scope.launch { loadFilePage(cleanPath, 1) }
                                     }
                                 },
                                 headlineContent = { Text(entry, fontFamily = FontFamily.Monospace, fontSize = 12.sp) },

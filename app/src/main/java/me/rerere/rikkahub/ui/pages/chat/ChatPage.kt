@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -477,39 +480,6 @@ private fun ChatPageContent(
                         onOpenGitHubActions = { showGitHubActionsSheet = true },
                         modelHeaderOverride = v2ModelUiTop?.takeIf { it.isFallback }?.headerText,
                     )
-                    if (ghConfig.isConnected) {
-                        ActiveRepoPillBar(
-                            repoFullName = githubRepo,
-                            branch = githubBranch,
-                            stagedCount = stagedChanges.size,
-                            autoCommitEnabled = ghConfig.autoCommitFeatureBranches,
-                            onSelectRepo = { showGitHubRepoSheet = true },
-                            onNewProject = { showGitHubNewRepoSheet = true },
-                            onOpenCodespace = {
-                                if (!githubRepo.isNullOrBlank()) showGitHubCodespaceSheet = true
-                                else navController.navigate(Screen.Agents)
-                            },
-                            onOpenDiff = { showGitHubDiffSheet = true },
-                            onOpenActions = { showGitHubActionsSheet = true },
-                            onToggleAutoCommit = { enabled ->
-                                scope.launch {
-                                    settingsStore.update { current ->
-                                        current.copy(
-                                            gitHubConfig = current.gitHubConfig.copy(
-                                                autoCommitFeatureBranches = enabled
-                                            )
-                                        )
-                                    }
-                                    toaster.show(
-                                        if (enabled) "Auto-Commit ON for feature branches"
-                                        else "Safe Diff mode ON (approval required)",
-                                        type = ToastType.Info,
-                                    )
-                                }
-                            },
-                        )
-                    }
-                    // RUAK V2: Quick access pills (Codespace, Live) + honest fallback banner
                     val v2Context = androidx.compose.ui.platform.LocalContext.current
                     val liveEngine by me.rerere.rikkahub.voice.VoiceAgentProvider.activeEngine.collectAsStateWithLifecycle()
                     var hideLiveHud by remember { mutableStateOf(false) }
@@ -520,50 +490,51 @@ private fun ChatPageContent(
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            onClick = { navController.navigate(Screen.CodespacePanel) },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-                            color = v2PillColor,
-                            tonalElevation = 1.dp,
-                        ) {
-                            Text(
-                                text = "Codespace",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                hideLiveHud = false
-                                runCatching {
-                                    v2Context.startActivity(
-                                        android.content.Intent(
-                                            v2Context,
-                                            me.rerere.rikkahub.voice.LiveTrampolineActivity::class.java,
+                    ActiveRepoPillBar(
+                        showRepoPill = ghConfig.isConnected,
+                        repoFullName = githubRepo,
+                        branch = githubBranch,
+                        stagedCount = stagedChanges.size,
+                        autoCommitEnabled = ghConfig.autoCommitFeatureBranches,
+                        pillColor = v2PillColor,
+                        liveActive = liveEngine != null,
+                        onSelectRepo = { showGitHubRepoSheet = true },
+                        onNewProject = { showGitHubNewRepoSheet = true },
+                        onOpenCodespace = {
+                            if (!githubRepo.isNullOrBlank()) showGitHubCodespaceSheet = true
+                            else navController.navigate(Screen.Agents)
+                        },
+                        onOpenCodespacePanel = { navController.navigate(Screen.CodespacePanel) },
+                        onOpenLive = {
+                            hideLiveHud = false
+                            runCatching {
+                                v2Context.startActivity(
+                                    android.content.Intent(
+                                        v2Context,
+                                        me.rerere.rikkahub.voice.LiveTrampolineActivity::class.java,
+                                    )
+                                )
+                            }
+                        },
+                        onOpenDiff = { showGitHubDiffSheet = true },
+                        onOpenActions = { showGitHubActionsSheet = true },
+                        onToggleAutoCommit = { enabled ->
+                            scope.launch {
+                                settingsStore.update { current ->
+                                    current.copy(
+                                        gitHubConfig = current.gitHubConfig.copy(
+                                            autoCommitFeatureBranches = enabled
                                         )
                                     )
                                 }
-                            },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-                            color = if (liveEngine != null) Color(0xFFE0A526).copy(alpha = 0.25f)
-                            else v2PillColor,
-                            tonalElevation = 1.dp,
-                        ) {
-                            Text(
-                                text = if (liveEngine != null) "Live ON" else "Live",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (liveEngine != null) Color(0xFFE0A526) else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
+                                toaster.show(
+                                    if (enabled) "Auto-Commit ON for feature branches"
+                                    else "Safe Diff mode ON (approval required)",
+                                    type = ToastType.Info,
+                                )
+                            }
+                        },
+                    )
 
                     val activeLive = liveEngine
                     if (activeLive != null && !hideLiveHud) {
@@ -1480,15 +1451,21 @@ private fun ChatPageMenu(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveRepoPillBar(
+    showRepoPill: Boolean,
     repoFullName: String?,
     branch: String?,
     stagedCount: Int,
     autoCommitEnabled: Boolean,
+    pillColor: Color,
+    liveActive: Boolean,
     onSelectRepo: () -> Unit,
     onNewProject: () -> Unit,
     onOpenCodespace: () -> Unit,
+    onOpenCodespacePanel: () -> Unit,
+    onOpenLive: () -> Unit,
     onOpenDiff: () -> Unit,
     onOpenActions: () -> Unit,
     onToggleAutoCommit: (Boolean) -> Unit,
@@ -1496,139 +1473,156 @@ private fun ActiveRepoPillBar(
     var menuExpanded by remember { mutableStateOf(false) }
     val shortName = repoFullName?.substringAfter('/') ?: "Select repo"
     val branchText = branch?.takeIf { it.isNotBlank() } ?: "main"
-    val label = if (!repoFullName.isNullOrBlank()) "$shortName ($branchText)" else "Select Active Repo"
+    val label = if (!repoFullName.isNullOrBlank()) "$shortName ($branchText)" else "Select Repo"
 
-    Row(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Box {
-            Surface(
-                onClick = { menuExpanded = true },
-                color = if (!repoFullName.isNullOrBlank()) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                contentColor = if (!repoFullName.isNullOrBlank()) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                shape = RoundedCornerShape(50),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+        if (showRepoPill) {
+            Box(modifier = Modifier.widthIn(max = 176.dp)) {
+                Surface(
+                    onClick = { menuExpanded = true },
+                    color = if (!repoFullName.isNullOrBlank()) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        pillColor
+                    },
+                    contentColor = if (!repoFullName.isNullOrBlank()) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    shape = RoundedCornerShape(50),
+                    tonalElevation = 1.dp,
                 ) {
-                    Icon(HugeIcons.Github, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (stagedCount > 0) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            shape = RoundedCornerShape(50),
-                        ) {
-                            Text(
-                                text = "$stagedCount",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(HugeIcons.Github, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (stagedCount > 0) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                shape = RoundedCornerShape(50),
+                            ) {
+                                Text(
+                                    text = "$stagedCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
                         }
                     }
                 }
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Switch Repo / Branch") },
-                    leadingIcon = { Icon(HugeIcons.GitFork, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = {
-                        menuExpanded = false
-                        onSelectRepo()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("New Project Repo") },
-                    leadingIcon = { Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = {
-                        menuExpanded = false
-                        onNewProject()
-                    },
-                )
-                if (!repoFullName.isNullOrBlank()) {
-                    HorizontalDivider()
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
                     DropdownMenuItem(
-                        text = { Text("Open in Codespace") },
-                        leadingIcon = { Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenCodespace()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (stagedCount > 0) "Approve Diff & Commit ($stagedCount)" else "Diff & Commit") },
+                        text = { Text("Switch Repo / Branch") },
                         leadingIcon = { Icon(HugeIcons.GitFork, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             menuExpanded = false
-                            onOpenDiff()
+                            onSelectRepo()
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("GitHub Actions Runs") },
-                        leadingIcon = { Icon(HugeIcons.Bug01, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        text = { Text("New Project Repo") },
+                        leadingIcon = { Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             menuExpanded = false
-                            onOpenActions()
+                            onNewProject()
                         },
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(if (autoCommitEnabled) "Auto-Commit: ON (feature branches)" else "Auto-Commit: OFF (Safe Diff)") },
-                        leadingIcon = {
-                            if (autoCommitEnabled) {
-                                Icon(HugeIcons.Tick02, contentDescription = null, modifier = Modifier.size(18.dp))
-                            }
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleAutoCommit(!autoCommitEnabled)
-                        },
-                    )
+                    if (!repoFullName.isNullOrBlank()) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Open in Codespace") },
+                            leadingIcon = { Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenCodespace()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (stagedCount > 0) "Approve Diff & Commit ($stagedCount)" else "Diff & Commit") },
+                            leadingIcon = { Icon(HugeIcons.GitFork, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenDiff()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("GitHub Actions Runs") },
+                            leadingIcon = { Icon(HugeIcons.Bug01, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenActions()
+                            },
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(if (autoCommitEnabled) "Auto-Commit: ON (feature branches)" else "Auto-Commit: OFF (Safe Diff)") },
+                            leadingIcon = {
+                                if (autoCommitEnabled) {
+                                    Icon(HugeIcons.Tick02, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleAutoCommit(!autoCommitEnabled)
+                            },
+                        )
+                    }
                 }
             }
         }
-        if (!repoFullName.isNullOrBlank()) {
-            Surface(
-                onClick = onOpenCodespace,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(50),
+        Surface(
+            onClick = onOpenCodespacePanel,
+            shape = RoundedCornerShape(50),
+            color = pillColor,
+            tonalElevation = 1.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = "Codespace",
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                    )
-                }
+                Icon(HugeIcons.CloudServer, contentDescription = null, modifier = Modifier.size(13.dp))
+                Text(
+                    text = "Codespace",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
             }
+        }
+        Surface(
+            onClick = onOpenLive,
+            shape = RoundedCornerShape(50),
+            color = if (liveActive) Color(0xFFE0A526).copy(alpha = 0.25f) else pillColor,
+            tonalElevation = 1.dp,
+        ) {
+            Text(
+                text = if (liveActive) "Live ON" else "Live",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (liveActive) Color(0xFFE0A526) else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            )
         }
     }
 }

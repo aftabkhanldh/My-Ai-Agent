@@ -218,11 +218,12 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
                 }
             }
 
+            val requiresLlm = targetLanguage.toLanguageTag().equals("hi-Latn", ignoreCase = true)
             TranslateToolbar(
                 targetLanguage = targetLanguage,
                 onLanguageSelected = vm::updateTargetLanguage,
                 translating = translating,
-                canTranslate = inputText.isNotBlank() && !modelMissing,
+                canTranslate = inputText.isNotBlank() && (!modelMissing || !requiresLlm),
                 onTranslate = vm::translate,
                 onCancel = vm::cancelTranslation,
                 modifier = Modifier

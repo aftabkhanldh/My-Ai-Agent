@@ -116,10 +116,14 @@ if mode == "agent":
             error = str(e.get("message", ""))
         elif kind == "assistant":
             for part in (e.get("message") or {}).get("content") or []:
-                if isinstance(part, dict) and part.get("type") == "tool_use":
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "tool_use":
                     args = part.get("input") or {}
                     hint = args.get("command") or args.get("file_path") or args.get("pattern") or args.get("query") or ""
                     steps.append(str(part.get("name", "tool")) + " " + str(hint))
+                elif part.get("type") == "text" and isinstance(part.get("text"), str) and part.get("text").strip():
+                    messages.append(part["text"])
         else:
             reply = e.get("result", e.get("response"))
             if isinstance(reply, str):
@@ -130,10 +134,10 @@ if mode == "agent":
                 error = "; ".join(str(x) for x in e.get("errors") or [str(e.get("subtype", "error"))])
             session = e.get("session_id") or e.get("conversation_id") or session
     text = "\n\n".join(messages)
-    if len(text) > 40000:
-        text = "...\n" + text[-40000:]
+    if len(text) > 24000:
+        text = "...\n" + text[-24000:]
 else:
-    text = raw[-30000:]
+    text = raw[-24000:]
 
 result = {
     "done": done,

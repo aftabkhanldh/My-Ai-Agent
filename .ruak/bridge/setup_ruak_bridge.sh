@@ -68,10 +68,25 @@ install_cloudflared() {
   mv "$RUAK_HOME/bin/cloudflared.part" "$RUAK_HOME/bin/cloudflared"
 }
 
+python3_ok() {
+  have python3 && python3 -c 'import asyncio, json, http.server, urllib.request' >/dev/null 2>&1
+}
+
+install_python3() {
+  python3_ok && return 0
+  say "python3 stdlib missing; installing full python3 package"
+  if have apt-get; then
+    as_root apt-get install -y -q python3 >/dev/null 2>&1 || { as_root apt-get update -q >/dev/null && as_root apt-get install -y -q python3 >/dev/null; }
+  elif have apk; then as_root apk add --no-cache python3 >/dev/null
+  elif have dnf; then as_root dnf install -y -q python3 >/dev/null
+  fi
+  python3_ok || die "python3 with stdlib (asyncio, json, http.server, urllib.request) is required; install full python3 and re-run"
+}
+
 running() { tmux -L "$SOCKET" has-session -t "=$SESSION" 2>/dev/null; }
 
 start_bridge() {
-  have python3 || die "python3 is required"
+  install_python3
   [ -f "$BRIDGE" ] || die "ruak_bridge.py not found next to this script"
   mkdir -p "$RUAK_HOME"; chmod 700 "$RUAK_HOME"
   if running; then say "bridge already running"; return 0; fi

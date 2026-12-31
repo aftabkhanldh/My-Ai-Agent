@@ -164,7 +164,8 @@ object AgentWorkspaceStore {
             )
         }
 
-        val job = scope.launch {
+        lateinit var launchedJob: Job
+        launchedJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val uploadedPaths = mutableListOf<String>()
                 for (att in attachments) {
@@ -233,7 +234,7 @@ object AgentWorkspaceStore {
                                 msg.copy(
                                     text = reply.text,
                                     isRunning = false,
-                                    isError = false,
+                                    isError = reply.text.startsWith("Error: "),
                                 )
                             } else {
                                 msg
@@ -282,14 +283,15 @@ object AgentWorkspaceStore {
                 persistAsync(appContext, agent, flow.value.messages)
             } finally {
                 synchronized(this@AgentWorkspaceStore) {
-                    jobs.remove(agent)
+                    if (jobs[agent] === launchedJob) jobs.remove(agent)
                 }
             }
         }
 
         synchronized(this) {
-            jobs[agent] = job
+            jobs[agent] = launchedJob
         }
+        launchedJob.start()
     }
 
     suspend fun describeUri(context: Context, uri: Uri): AgentWorkspaceAttachment =

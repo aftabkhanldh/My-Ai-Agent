@@ -6,9 +6,9 @@ set -euo pipefail
 # launcher scripts supporting BOTH Custom API (xKiro / FreeModel / Custom) and AWS Bedrock.
 # SECURITY: Never writes secrets or API keys to disk, repo, or logs.
 
-echo "[RUAK AGENT] Installing system utilities (tmux, jq, curl, ttyd)..."
+echo "[RUAK AGENT] Installing system utilities (tmux, jq, curl, python3, openssl, ttyd)..."
 sudo apt-get update -qq
-sudo apt-get install -y -qq tmux jq curl ca-certificates || true
+sudo apt-get install -y -qq tmux jq curl ca-certificates python3 openssl || true
 
 # Install ttyd (private web terminal, bound to 127.0.0.1 only)
 if ! command -v ttyd >/dev/null 2>&1; then

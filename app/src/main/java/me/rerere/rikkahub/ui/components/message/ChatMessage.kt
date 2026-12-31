@@ -62,6 +62,8 @@ import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -430,14 +432,14 @@ private fun MessagePartsBlock(
                     runCatching { block.tool.inputAsJson().jsonObject }.getOrNull()
                 }
                 val fallbackLocation = outputText.removePrefix("Saved:").trim()
-                val fileName = obj?.get("file_name")?.jsonPrimitive?.content
-                    ?: argsObj?.get("filename")?.jsonPrimitive?.content
+                val fileName = (obj?.get("file_name") as? JsonPrimitive)?.contentOrNull
+                    ?: (argsObj?.get("filename") as? JsonPrimitive)?.contentOrNull
                     ?: fallbackLocation.substringAfterLast('/')
-                val savedLocation = obj?.get("saved_location")?.jsonPrimitive?.content
+                val savedLocation = (obj?.get("saved_location") as? JsonPrimitive)?.contentOrNull
                     ?: fallbackLocation
-                val contentUri = obj?.get("content_uri")?.jsonPrimitive?.content
+                val contentUri = (obj?.get("content_uri") as? JsonPrimitive)?.contentOrNull
                     ?.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
-                val filePath = obj?.get("file_path")?.jsonPrimitive?.content
+                val filePath = (obj?.get("file_path") as? JsonPrimitive)?.contentOrNull
                     ?.takeIf { it.isNotBlank() }
                     ?: fallbackLocation.takeIf { it.startsWith("/") }
                 me.rerere.rikkahub.ui.components.ai.ExportDownloadCard(

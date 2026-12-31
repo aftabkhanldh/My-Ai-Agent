@@ -181,10 +181,15 @@ private fun MediaProviderList(
 ) {
     val lazyListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
-        val newProviders = settings.mediaGenerationProviders.toMutableList().apply {
-            add(to.index, removeAt(from.index))
+        val fromIdx = from.index - 1
+        val toIdx = to.index - 1
+        val current = settings.mediaGenerationProviders
+        if (fromIdx in current.indices && toIdx in current.indices) {
+            val newProviders = current.toMutableList().apply {
+                add(toIdx, removeAt(fromIdx))
+            }
+            onUpdateSettings { it.copy(mediaGenerationProviders = newProviders) }
         }
-        onUpdateSettings { it.copy(mediaGenerationProviders = newProviders) }
     }
     var deleteTarget by remember { mutableStateOf<MediaGenerationProviderSetting?>(null) }
 

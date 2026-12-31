@@ -485,7 +485,9 @@ class MediaProviderEngine(private val okHttpClient: OkHttpClient) {
             put("model", config.model)
             put("prompt", prompt)
             put("size", size)
-            put("response_format", "b64_json")
+            if (!config.model.startsWith("gpt-image-", ignoreCase = true)) {
+                put("response_format", "b64_json")
+            }
         }.toString()
         val response = postJson(
             requestBuilder(endpoint(config.baseUrl, "/v1/images/generations"), apiKey),
@@ -656,8 +658,13 @@ class MediaProviderEngine(private val okHttpClient: OkHttpClient) {
     }
 
     private fun endpoint(baseUrl: String, path: String): String {
-        val base = baseUrl.trim().trimEnd('/')
+        var base = baseUrl.trim().trimEnd('/')
         if (base.isEmpty()) throw IOException("Provider base URL is empty")
+        if (path.startsWith("/api/v1/") && base.endsWith("/api/v1")) {
+            base = base.removeSuffix("/api/v1")
+        } else if (path.startsWith("/v1/") && base.endsWith("/v1")) {
+            base = base.removeSuffix("/v1")
+        }
         return base + path
     }
 

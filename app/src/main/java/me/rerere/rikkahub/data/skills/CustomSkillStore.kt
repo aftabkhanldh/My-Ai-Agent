@@ -278,16 +278,24 @@ class CustomSkillStore private constructor(context: Context) {
             }
             val suffix = "\n</instructions>\n</skill>\n"
             val remaining = maxChars - footer.length - output.length
-            if (remaining < prefix.length + suffix.length + 1) break
+            if (remaining < prefix.length + suffix.length + 1) continue
             val bodyBudget = remaining - prefix.length - suffix.length
-            val body = escapeXml(skill.content)
-            val bodyToAdd = when {
-                body.length <= bodyBudget -> body
-                bodyBudget <= 3 -> body.take(bodyBudget)
-                else -> body.take(bodyBudget - 3) + "..."
+            val escapedFull = escapeXml(skill.content)
+            val bodyToAdd = if (escapedFull.length <= bodyBudget) {
+                escapedFull
+            } else if (bodyBudget <= 3) {
+                continue
+            } else {
+                var end = minOf(skill.content.length, bodyBudget - 3)
+                var candidate = escapeXml(skill.content.take(end))
+                while (end > 0 && candidate.length + 3 > bodyBudget) {
+                    end = (end * 3) / 4
+                    candidate = escapeXml(skill.content.take(end))
+                }
+                if (candidate.isEmpty()) continue
+                "$candidate..."
             }
             output.append(prefix).append(bodyToAdd).append(suffix)
-            if (body.length > bodyBudget) break
         }
         if (output.length + footer.length <= maxChars) output.append(footer)
         return output.toString().take(maxChars)
@@ -407,11 +415,11 @@ class CustomSkillStore private constructor(context: Context) {
                 entryCount++
                 if (entryCount > MAX_ZIP_ENTRIES) throw IOException("ZIP contains too many entries")
                 if (!isSafeZipEntry(entry.name)) throw IOException("Unsafe ZIP entry: ${entry.name}")
-                val bytes = readCappedBytes(zip, MAX_SKILL_BYTES)
-                totalBytes += bytes.size
-                if (totalBytes > MAX_ZIP_TOTAL_BYTES) throw IOException("ZIP is too large")
                 val normalizedName = entry.name.replace('\\', '/')
                 if (!entry.isDirectory && normalizedName.substringAfterLast('/') == "SKILL.md") {
+                    val bytes = readCappedBytes(zip, MAX_SKILL_BYTES)
+                    totalBytes += bytes.size
+                    if (totalBytes > MAX_ZIP_TOTAL_BYTES) throw IOException("ZIP is too large")
                     val folder = normalizedName.substringBeforeLast('/', "")
                         .substringAfterLast('/')
                         .ifBlank { "imported-skill" }

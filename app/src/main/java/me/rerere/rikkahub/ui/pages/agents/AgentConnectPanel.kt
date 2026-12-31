@@ -63,12 +63,13 @@ fun AgentConnectPanel(
     var signedIn by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf(false) }
+    var browserFallbackHint by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(LoginProgress()) }
     var code by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var webViewAuthUrl by remember { mutableStateOf<String?>(null) }
 
-    fun attempt(block: suspend () -> Unit) {
+    fun attempt(keepWaitingOnError: Boolean = false, block: suspend () -> Unit) {
         scope.launch {
             busy = true
             message = null
@@ -78,7 +79,7 @@ fun AgentConnectPanel(
                 throw e
             } catch (e: Exception) {
                 message = e.message
-                waiting = false
+                if (!keepWaitingOnError) waiting = false
             }
             busy = false
         }
@@ -93,12 +94,27 @@ fun AgentConnectPanel(
             } catch (e: Exception) {
                 null
             }
+            // Recover an active login tmux session if Android killed the app while signing in via Chrome.
+            if (!waiting && signedIn != true) {
+                val existing = try {
+                    bridge.pollAgentLogin(agent)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (existing != null && existing.exitCode == null && existing.url != null) {
+                    progress = existing
+                    waiting = true
+                    browserFallbackHint = true
+                }
+            }
         }
     }
 
     // Poll the CLI until it prints the link and finishes.
     LaunchedEffect(waiting) {
-        var opened = false
+        var opened = progress.url != null
         var tries = 0
         while (waiting) {
             try {
@@ -118,6 +134,7 @@ fun AgentConnectPanel(
             }
             progress.exitCode?.let { exit ->
                 waiting = false
+                browserFallbackHint = false
                 webViewAuthUrl = null
                 signedIn = exit == 0
                 message = if (exit == 0) "Signed in" else progress.output.takeLast(600)
@@ -139,7 +156,7 @@ fun AgentConnectPanel(
                 { capturedValue ->
                     code = capturedValue
                     webViewAuthUrl = null
-                    attempt {
+                    attempt(keepWaitingOnError = true) {
                         bridge.submitAgentLoginCode(agent, capturedValue)
                         message = "Code submitted — verifying…"
                     }
@@ -150,6 +167,7 @@ fun AgentConnectPanel(
             passFullCallbackUrl = agent == ChatAgent.ANTIGRAVITY,
             onOpenInBrowser = {
                 webViewAuthUrl = null
+                browserFallbackHint = true
                 context.openUrl(authUrl)
             },
         )
@@ -170,6 +188,7 @@ fun AgentConnectPanel(
                         attempt {
                             progress = LoginProgress()
                             code = ""
+                            browserFallbackHint = false
                             webViewAuthUrl = null
                             bridge.startAgentLogin(agent)
                             waiting = true
@@ -185,9 +204,19 @@ fun AgentConnectPanel(
                     if (waiting) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { webViewAuthUrl = url }) { Text("In-App Sign in") }
-                            TextButton(onClick = { context.openUrl(url) }) { Text("Open in Browser (Fallback)") }
+                            TextButton(onClick = {
+                                browserFallbackHint = true
+                                context.openUrl(url)
+                            }) { Text("Open in Browser (Fallback)") }
                         }
                     }
+                }
+                if (waiting && browserFallbackHint && agent != ChatAgent.CODEX) {
+                    Text(
+                        "After signing in in Chrome, a 'localhost' page error is expected. Copy the full URL from Chrome's address bar and paste it below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 if (waiting && progress.userCode != null) {
                     Text(
@@ -204,7 +233,12 @@ fun AgentConnectPanel(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Button(
-                        onClick = { attempt { bridge.submitAgentLoginCode(agent, code) } },
+                        onClick = {
+                            attempt(keepWaitingOnError = true) {
+                                bridge.submitAgentLoginCode(agent, code)
+                                message = "Code submitted — verifying…"
+                            }
+                        },
                         enabled = code.isNotBlank() && !busy,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Submit Code") }

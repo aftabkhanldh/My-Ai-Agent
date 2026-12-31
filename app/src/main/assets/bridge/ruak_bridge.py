@@ -645,7 +645,7 @@ async def api_agents_list(_: dict) -> dict:
     running = {s["session"] for s in await list_sessions()} if shutil.which("tmux") else set()
     agents = []
     for key, spec in AGENTS.items():
-        check = await run_exec(f"command -v {spec['bin']}", CFG.root, 10, 500)
+        check = await run_exec(f"bash -lc 'export PATH=\"$HOME/.local/bin:$PATH\"; command -v {spec['bin']}'", CFG.root, 10, 500)
         agents.append({"agent": key, "label": spec["label"], "installed": check["exit_code"] == 0,
                        "install_cmd": spec["install"], "running": key in running,
                        "default_session": key, "supports_resume": bool(spec["resume"])})
@@ -677,7 +677,7 @@ async def api_agents_launch(body: dict) -> dict:
     if await has_session(name):
         return {"session": name, "created": False, "attached_existing": True}
     if binary not in ("custom", "bash"):
-        check = await run_exec(f"command -v {binary}", cwd, 10, 500)
+        check = await run_exec(f"bash -lc 'export PATH=\"$HOME/.local/bin:$PATH\"; command -v {binary}'", cwd, 10, 500)
         if check["exit_code"] != 0:
             raise ApiError(424, f"{agent} is not installed. Run: {AGENTS[agent]['install']}")
     # Login shell so npm/pipx PATH entries resolve; keep a shell open after the agent exits.

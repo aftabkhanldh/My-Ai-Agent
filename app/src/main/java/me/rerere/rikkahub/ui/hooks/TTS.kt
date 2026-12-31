@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import me.rerere.tts.model.PlaybackState
@@ -192,9 +193,9 @@ private class CustomTtsStateImpl(
             controller.stop()
             if (flushCalled) thirdPartyJob?.cancel()
             thirdPartyActive = true
-            val speed = settingsStore.settingsFlow.value.defaultTTSPlaybackSpeed
             val tuned = activeThirdParty.copy(
-                speechRate = (if (speed > 0f) speed else activeThirdParty.speechRate).coerceIn(0.5f, 2.0f),
+                speechRate = activeThirdParty.speechRate.takeIf { it in 0.5f..2.0f }
+                    ?: settingsStore.settingsFlow.value.defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
             )
             _error.value = null
             _isSpeaking.value = true
@@ -207,28 +208,40 @@ private class CustomTtsStateImpl(
                 totalChunks = 1,
             )
             val prevJob = if (flushCalled) null else thirdPartyJob
-            thirdPartyJob = scope.launch {
+            lateinit var currentJob: kotlinx.coroutines.Job
+            currentJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 try {
                     prevJob?.join()
                     _playbackState.value = _playbackState.value.copy(status = me.rerere.tts.model.PlaybackStatus.Playing)
                     thirdPartyEngine.speak(context, tuned, cleaned)
-                    _playbackState.value = _playbackState.value.copy(status = me.rerere.tts.model.PlaybackStatus.Ended)
+                    if (thirdPartyJob === currentJob) {
+                        _playbackState.value = _playbackState.value.copy(status = me.rerere.tts.model.PlaybackStatus.Ended)
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    _playbackState.value = _playbackState.value.copy(status = me.rerere.tts.model.PlaybackStatus.Idle)
+                    if (thirdPartyJob === currentJob) {
+                        _playbackState.value = _playbackState.value.copy(status = me.rerere.tts.model.PlaybackStatus.Idle)
+                    }
                     throw e
                 } catch (e: Exception) {
                     val msg = e.message ?: "Third-party TTS playback failed"
                     Log.w(TAG, "Third-party TTS error: $msg", e)
-                    _error.value = msg
-                    _playbackState.value = _playbackState.value.copy(
-                        status = me.rerere.tts.model.PlaybackStatus.Error,
-                        errorMessage = msg,
-                    )
+                    if (thirdPartyJob === currentJob) {
+                        _error.value = msg
+                        _playbackState.value = _playbackState.value.copy(
+                            status = me.rerere.tts.model.PlaybackStatus.Error,
+                            errorMessage = msg,
+                        )
+                    }
                 } finally {
-                    _isSpeaking.value = false
-                    thirdPartyActive = false
+                    if (thirdPartyJob === currentJob) {
+                        _isSpeaking.value = false
+                        thirdPartyActive = false
+                        thirdPartyJob = null
+                    }
                 }
             }
+            thirdPartyJob = currentJob
+            currentJob.start()
             return
         }
 
@@ -288,5 +301,6 @@ private class CustomTtsStateImpl(
             runCatching { thirdPartyEngine.stop() }
         }
         controller.dispose()
+        scope.cancel()
     }
 }

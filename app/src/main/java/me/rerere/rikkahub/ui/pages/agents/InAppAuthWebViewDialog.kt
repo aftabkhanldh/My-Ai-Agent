@@ -219,7 +219,7 @@ fun InAppAuthWebViewDialog(
                                     if (it.contains("disallowed_useragent", ignoreCase = true)) {
                                         webViewBlocked = true
                                         errorMessage = "Google blocked embedded WebView sign-in (disallowed_useragent). Use the browser fallback below."
-                                    } else {
+                                    } else if (!webViewBlocked) {
                                         errorMessage = null
                                     }
                                 },
@@ -370,7 +370,7 @@ private fun AuthWebView(
                     onProgress(100)
                     if (url.contains("accounts.google.com", ignoreCase = true)) {
                         view.evaluateJavascript(
-                            "(document.body && document.body.innerText || '').indexOf('disallowed_useragent') >= 0",
+                            "(document.body && document.body.innerText || '').toLowerCase().indexOf('disallowed_useragent') >= 0",
                         ) { value ->
                             if (value == "true") onBlockedByProvider()
                         }

@@ -12,7 +12,6 @@
     },
     "forwardPorts": [
         7681,
-        9876,
         8787
     ],
     "portsAttributes": {
@@ -21,11 +20,6 @@
             "onAutoForward": "silent",
             "visibility": "private",
             "requireLocalPort": false
-        },
-        "9876": {
-            "label": "RUAK Bridge",
-            "onAutoForward": "silent",
-            "visibility": "public"
         },
         "8787": {
             "label": "RUAK Bridge",
@@ -68,6 +62,6 @@
         }
     },
     "postCreateCommand": "bash .devcontainer/setup.sh",
-    "postStartCommand": "bash -c 'nohup python3 ruak_bridge.py --port 9876 > /tmp/ruak_bridge.log 2>&1 & bash .devcontainer/start-terminal.sh' && bash .ruak/bridge/setup_ruak_bridge.sh start",
+    "postStartCommand": "bash .devcontainer/start-terminal.sh; bash .ruak/bridge/setup_ruak_bridge.sh start",
     "remoteUser": "vscode"
 }

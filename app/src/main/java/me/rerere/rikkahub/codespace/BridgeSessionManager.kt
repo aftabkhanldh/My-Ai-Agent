@@ -230,7 +230,7 @@ class BridgeSessionManager(
                         .put("dest", targetDest)
                         .put("overwrite", true),
                 )
-                "Extracted ${res.optInt("written", 0)} files into ${res.optString("dest", targetDest)}"
+                "Extracted ${res.optInt("files_written", res.optInt("written", 0))} files into ${res.optString("dest", targetDest)}"
             }
         }
 }

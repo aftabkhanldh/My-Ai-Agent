@@ -381,12 +381,16 @@ private fun ProviderEditorDialog(
                             selected = draft.type == type,
                             onClick = {
                                 val preset = MediaProviderConfig.forType(type, id = draft.id)
+                                if (draft.type != type) {
+                                    apiKeyInput = ""
+                                }
                                 draft = draft.copy(
                                     name = preset.name,
                                     type = type,
                                     baseUrl = preset.baseUrl,
                                     model = preset.model,
                                     defaultSize = preset.defaultSize,
+                                    apiKey = if (draft.type != type) "" else draft.apiKey,
                                     customBodyTemplate = preset.customBodyTemplate,
                                     customHeadersJson = preset.customHeadersJson,
                                 )
@@ -652,7 +656,7 @@ private fun DownsampledImage(
 
     DisposableEffect(holder) {
         onDispose {
-            holder.bitmap?.let(::recycleBitmap)
+            // Release reference without eager recycle() so an in-flight RenderThread frame cannot crash.
             holder.bitmap = null
         }
     }

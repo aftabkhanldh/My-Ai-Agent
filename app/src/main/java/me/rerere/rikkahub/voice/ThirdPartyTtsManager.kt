@@ -134,6 +134,7 @@ class TtsProviderStore private constructor(private val preferences: SharedPrefer
 
     /** Ciphertexts that could not be decrypted, kept so a transient Keystore error loses nothing. */
     private val unreadableKeys = HashMap<String, String>()
+    private val unreadableHeaders = HashMap<String, String>()
 
     private val _providers = MutableStateFlow(load())
     val providers: StateFlow<List<TtsProviderConfig>> = _providers.asStateFlow()
@@ -158,12 +159,14 @@ class TtsProviderStore private constructor(private val preferences: SharedPrefer
     fun update(config: TtsProviderConfig) {
         val value = config.normalized()
         if (value.apiKey.isNotEmpty()) unreadableKeys.remove(value.id)
+        if (value.customHeadersJson.isNotBlank()) unreadableHeaders.remove(value.id)
         save(_providers.value.map { if (it.id == value.id) value else it })
     }
 
     @Synchronized
     fun delete(id: String) {
         unreadableKeys.remove(id)
+        unreadableHeaders.remove(id)
         if (_activeProviderId.value == id) setActive(null)
         save(_providers.value.filterNot { it.id == id })
     }
@@ -185,6 +188,11 @@ class TtsProviderStore private constructor(private val preferences: SharedPrefer
                 } else {
                     SecretCipher.encrypt(config.apiKey)
                 }
+                val encryptedHeaders = if (config.customHeadersJson.isBlank()) {
+                    unreadableHeaders[config.id].orEmpty()
+                } else {
+                    SecretCipher.encrypt(config.customHeadersJson)
+                }
                 add(
                     buildJsonObject {
                         put("id", config.id)
@@ -199,11 +207,7 @@ class TtsProviderStore private constructor(private val preferences: SharedPrefer
                         put("pitch", config.pitch)
                         put("customBodyTemplate", config.customBodyTemplate)
                         // Custom headers frequently carry secrets too.
-                        put(
-                            "customHeaders",
-                            config.customHeadersJson.takeIf { it.isNotBlank() }
-                                ?.let(SecretCipher::encrypt).orEmpty(),
-                        )
+                        put("customHeaders", encryptedHeaders)
                     },
                 )
             }
@@ -232,6 +236,12 @@ class TtsProviderStore private constructor(private val preferences: SharedPrefer
                 ?: "".also { unreadableKeys[id] = encryptedKey }
         }
         val headers = string("customHeaders")
+        val decryptedHeaders = if (headers.isEmpty()) {
+            ""
+        } else {
+            SecretCipher.decryptOrNull(headers)
+                ?: "".also { unreadableHeaders[id] = headers }
+        }
 
         return TtsProviderConfig(
             id = id,
@@ -245,7 +255,7 @@ class TtsProviderStore private constructor(private val preferences: SharedPrefer
             speechRate = string("speechRate").toFloatOrNull() ?: 1.0f,
             pitch = string("pitch").toFloatOrNull() ?: 1.0f,
             customBodyTemplate = string("customBodyTemplate"),
-            customHeadersJson = if (headers.isEmpty()) "" else SecretCipher.decryptOrNull(headers).orEmpty(),
+            customHeadersJson = decryptedHeaders,
         ).normalized()
     }
 
